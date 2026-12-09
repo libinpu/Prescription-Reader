@@ -1,4 +1,5 @@
 import os
+import sys
 from pathlib import Path
 
 import dj_database_url
@@ -65,19 +66,32 @@ TEMPLATES = [
 
 WSGI_APPLICATION = 'medicare_project.wsgi.application'
 
-database_url = os.environ.get('DATABASE_URL', '').strip()
 use_postgres = os.environ.get(
     'USE_NEON_DATABASE', 'false' if DEBUG else 'true'
 ).strip().lower() in ('true', '1', 'yes')
+is_migrate_command = sys.argv[1:2] == ['migrate']
+unpooled_database_url = os.environ.get('DATABASE_URL_UNPOOLED', '').strip()
+database_url = (
+    unpooled_database_url
+    if is_migrate_command and unpooled_database_url
+    else os.environ.get('DATABASE_URL', '').strip()
+)
 if use_postgres and database_url:
-    DATABASES = {
-        'default': dj_database_url.parse(
+    database_config = dj_database_url.parse(
             database_url,
             conn_max_age=300,
             conn_health_checks=True,
             disable_server_side_cursors=True,
+    )
+    if (
+        is_migrate_command
+        and database_config['ENGINE'] == 'django.db.backends.postgresql'
+        and '-pooler.' in database_config['HOST']
+    ):
+        raise ImproperlyConfigured(
+            'Set DATABASE_URL_UNPOOLED to Neons direct connection URL for migrations.'
         )
-    }
+    DATABASES = {'default': database_config}
     if DATABASES['default']['ENGINE'] == 'django.db.backends.postgresql':
         DATABASES['default'].setdefault('OPTIONS', {}).setdefault('sslmode', 'require')
 elif use_postgres and os.environ.get('POSTGRES_DB'):
@@ -91,6 +105,10 @@ elif use_postgres and os.environ.get('POSTGRES_DB'):
             'PORT': os.environ.get('POSTGRES_PORT', '5432'),
         }
     }
+elif use_postgres:
+    raise ImproperlyConfigured(
+        'Set DATABASE_URL for PostgreSQL, or set DEBUG=True to use local SQLite.'
+    )
 else:
     DATABASES = {
         'default': {

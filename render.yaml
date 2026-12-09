@@ -9,6 +9,8 @@ services:
         generateValue: true
       - key: DATABASE_URL
         sync: false
+      - key: DATABASE_URL_UNPOOLED
+        sync: false
       - key: DEBUG
         value: "False"
       - key: SECURE_SSL_REDIRECT

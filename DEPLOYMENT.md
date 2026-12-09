@@ -10,12 +10,13 @@ Use the existing GitHub repository and the `main` branch.
 Set these environment variables in Render:
 
 - `SECRET_KEY`: add a long random value in the service Environment tab. For Blueprint deployments, `render.yaml` generates this value automatically.
-- `DATABASE_URL`: paste the pooled connection string for the Neon `production` branch. In Neon, open **Connect**, select the `production` branch and database, and enable **Connection pooling** before copying the URL. Keep the URL private.
+- `DATABASE_URL`: paste the pooled connection string for the Neon `production` branch. Use it for app traffic; keep the URL private.
+- `DATABASE_URL_UNPOOLED`: paste the direct (non-pooled) connection string for the same Neon branch. Django uses it for `manage.py migrate`; keep the URL private.
 - `DEBUG`: `False`
 - `ALLOWED_HOSTS`: the Render hostname (or rely on `RENDER_EXTERNAL_HOSTNAME`, which Django also accepts).
 - `TESSERACT_CMD`: `/usr/bin/tesseract` when the Tesseract executable is installed.
 
-When `DATABASE_URL` is set and `DEBUG=False`, Django uses Neon PostgreSQL with the pooled connection settings recommended for Django. In local `DEBUG=True` mode, it defaults to SQLite even if `.env` contains Neon credentials, avoiding PostgreSQL driver issues on restricted Windows machines. Set `USE_NEON_DATABASE=True` to opt into Neon locally. The older `POSTGRES_*` variables remain supported; Render's local filesystem is not a durable media store, so use persistent storage or private object storage for uploaded prescriptions.
+When `DATABASE_URL` is set and `DEBUG=False`, Django uses Neon PostgreSQL with pooled connections for app traffic; production startup fails clearly if no database URL is configured rather than silently using ephemeral SQLite. `manage.py migrate` selects `DATABASE_URL_UNPOOLED` and fails clearly if only a pooled URL is configured. In local `DEBUG=True` mode, Django defaults to SQLite even if `.env` contains Neon credentials, avoiding PostgreSQL driver issues on restricted Windows machines. Set `USE_NEON_DATABASE=True` to opt into Neon locally. The older `POSTGRES_*` variables remain supported; Render's local filesystem is not a durable media store, so use persistent storage or private object storage for uploaded prescriptions.
 
 `STATIC_ROOT` is configured as `staticfiles/`, and WhiteNoise serves collected static files from Gunicorn. Run `python manage.py collectstatic --noinput` as part of the Render build.
 

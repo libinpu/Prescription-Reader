@@ -64,20 +64,6 @@
     </div>
 </header>
 
-<main class="container py-4 flex-grow-1">
-    {% if messages %}
-        {% for message in messages %}
-            <div class="alert alert-{% if message.tags == 'error' %}danger{% else %}{{ message.tags|default:'info' }}{% endif %} alert-dismissible fade show" role="alert">
-                {{ message }}
-                <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
-            </div>
-        {% endfor %}
-    {% endif %}
-    {% if user.is_elderly %}
-        <div id="live-reminder-container"></div>
-    {% endif %}
-    {% block content %}{% endblock %}
-</main>
 {% else %}
 <nav class="navbar navbar-expand-lg navbar-dark navbar-healthcare sticky-top">
     <div class="container">
@@ -108,7 +94,9 @@
         </div>
     </div>
 </nav>
-<main class="container py-4">
+{% endif %}
+
+<main class="container py-4 flex-grow-1">
     {% if messages %}
         {% for message in messages %}
             <div class="alert alert-{% if message.tags == 'error' %}danger{% else %}{{ message.tags|default:'info' }}{% endif %} alert-dismissible fade show" role="alert">
@@ -117,9 +105,11 @@
             </div>
         {% endfor %}
     {% endif %}
-    {% block public_content %}{{ block.super }}{% endblock %}
+    {% if user.is_authenticated and user.is_elderly %}
+        <div id="live-reminder-container"></div>
+    {% endif %}
+    {% block content %}{% endblock %}
 </main>
-{% endif %}
 
 <footer class="border-top py-3 bg-white">
     <div class="container d-flex flex-column flex-md-row justify-content-between align-items-center gap-2 small text-muted">

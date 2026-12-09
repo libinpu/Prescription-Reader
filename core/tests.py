@@ -11,6 +11,19 @@ from core.scheduler import ensure_daily_dose_records
 
 
 class MediCareDjangoTests(TestCase):
+    def test_public_pages_render_page_content(self):
+        public_page_text = {
+            'landing': 'Accessible Healthcare Technology',
+            'login': 'name="email"',
+            'register': 'name="name"',
+            'features': 'Features',
+        }
+        for url_name, expected_text in public_page_text.items():
+            with self.subTest(url_name=url_name):
+                response = self.client.get(reverse(url_name))
+                self.assertEqual(response.status_code, 200)
+                self.assertContains(response, expected_text)
+
     def _register(self, name, email, phone, password, role='elderly', language='en'):
         return self.client.post(reverse('register'), {
             'name': name,

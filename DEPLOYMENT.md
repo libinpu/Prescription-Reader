@@ -9,7 +9,7 @@ Use the existing GitHub repository and the `main` branch.
 
 Set these environment variables in Render:
 
-- `SECRET_KEY`: generate a new secret in Render; never use the example placeholder.
+- `SECRET_KEY`: add a long random value in the service Environment tab. For Blueprint deployments, `render.yaml` generates this value automatically.
 - `DEBUG`: `False`
 - `ALLOWED_HOSTS`: the Render hostname (or rely on `RENDER_EXTERNAL_HOSTNAME`, which Django also accepts).
 - `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_HOST`, and `POSTGRES_PORT`: the Render PostgreSQL connection details.

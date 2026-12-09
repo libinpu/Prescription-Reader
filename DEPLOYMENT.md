@@ -17,7 +17,7 @@ Set these environment variables in Render:
 
 The project defaults to SQLite when `POSTGRES_DB` is absent. Render's local filesystem is not a durable database or media store; use the configured PostgreSQL backend and persistent storage or private object storage for uploaded prescriptions.
 
-`STATIC_ROOT` is configured as `staticfiles/`, but Django does not serve collected static files through Gunicorn by itself. Configure production static-file serving and run `python manage.py collectstatic --noinput` as part of the Render build if the site needs its CSS, JavaScript, or admin assets.
+`STATIC_ROOT` is configured as `staticfiles/`, and WhiteNoise serves collected static files from Gunicorn. Run `python manage.py collectstatic --noinput` as part of the Render build.
 
 ## OCR on Render
 

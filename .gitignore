@@ -5,8 +5,12 @@ __pycache__/
 *.sqlite
 *.sqlite3
 .env
+.env.*
+!.env.example
 venv/
 .venv/
+media/
+staticfiles/
 uploads/*
 !uploads/.gitkeep
 instance/

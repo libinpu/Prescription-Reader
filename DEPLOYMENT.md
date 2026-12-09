@@ -1,6 +1,31 @@
 # MediCare Elder — Production Deployment Guide
 
-## 1. Server Prerequisites
+## Render Deployment
+
+Use the existing GitHub repository and the `main` branch.
+
+- Build command: `pip install -r requirements.txt`
+- Start command: `gunicorn medicare_project.wsgi:application`
+
+Set these environment variables in Render:
+
+- `SECRET_KEY`: generate a new secret in Render; never use the example placeholder.
+- `DEBUG`: `False`
+- `ALLOWED_HOSTS`: the Render hostname (or rely on `RENDER_EXTERNAL_HOSTNAME`, which Django also accepts).
+- `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_HOST`, and `POSTGRES_PORT`: the Render PostgreSQL connection details.
+- `TESSERACT_CMD`: `/usr/bin/tesseract` when the Tesseract executable is installed.
+
+The project defaults to SQLite when `POSTGRES_DB` is absent. Render's local filesystem is not a durable database or media store; use the configured PostgreSQL backend and persistent storage or private object storage for uploaded prescriptions.
+
+`STATIC_ROOT` is configured as `staticfiles/`, but Django does not serve collected static files through Gunicorn by itself. Configure production static-file serving and run `python manage.py collectstatic --noinput` as part of the Render build if the site needs its CSS, JavaScript, or admin assets.
+
+## OCR on Render
+
+`pytesseract` is a Python wrapper and does not install the Tesseract executable. The app also uses RapidOCR, but Tesseract is an active OCR provider and fallback. Render's native Python runtime does not include Tesseract; use a Docker-based Render service with `tesseract-ocr` and `tesseract-ocr-eng` installed, and set `TESSERACT_CMD=/usr/bin/tesseract`, to enable the full OCR pipeline. The native service can use RapidOCR when that engine is available, but Tesseract-specific OCR will be unavailable.
+
+## Other Production Deployments
+
+### 1. Server Prerequisites
 - Python 3.12+ / 3.14
 - PostgreSQL 15+
 - Tesseract OCR (`apt install tesseract-ocr tesseract-ocr-eng`)

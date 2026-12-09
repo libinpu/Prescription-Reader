@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}About Us - {{ t.app_name }}{% endblock %}
+{% block content %}
+<div class="card-clean p-4 p-md-5">
+    <h1 class="fw-bold mb-3">About MediCare Elder</h1>
+    <p class="lead text-muted">MediCare Elder is a healthcare management platform designed to help elderly users and their families manage prescriptions, daily medicine schedules, doctor appointments, and caregiver communication safely.</p>
+    <hr class="my-4">
+    <div class="row g-4">
+        <div class="col-md-6">
+            <h5 class="fw-bold">Safety-First OCR</h5>
+            <p class="text-muted mb-0">Our dual-engine OCR extracts prescription text for review and requires explicit user or caregiver confirmation before any active reminder schedule is created.</p>
+        </div>
+        <div class="col-md-6">
+            <h5 class="fw-bold">Accessible &amp; Bilingual</h5>
+            <p class="text-muted mb-0">Built with large, high-contrast buttons, English and Malayalam language support, and voice reminders so elderly users can confirm doses effortlessly.</p>
+        </div>
+    </div>
+</div>
+{% endblock %}

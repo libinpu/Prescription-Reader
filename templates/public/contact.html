@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Contact Support - {{ t.app_name }}{% endblock %}
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-lg-7">
+        <div class="card-clean p-4">
+            <h1 class="fw-bold mb-3">Contact Us</h1>
+            <p class="text-muted">Have a question about MediCare Elder or need assistance with your workspace? Send us a message.</p>
+            <form method="POST">
+                {% csrf_token %}
+                <div class="mb-3">
+                    <label class="form-label fw-semibold">Email Address *</label>
+                    <input type="email" name="email" class="form-control" required placeholder="name@example.com">
+                </div>
+                <div class="mb-3">
+                    <label class="form-label fw-semibold">Subject *</label>
+                    <input type="text" name="subject" class="form-control" required>
+                </div>
+                <div class="mb-4">
+                    <label class="form-label fw-semibold">Message *</label>
+                    <textarea name="message" class="form-control" rows="4" required></textarea>
+                </div>
+                <button type="submit" class="btn btn-primary-teal btn-elder-lg">Submit Inquiry</button>
+            </form>
+        </div>
+    </div>
+</div>
+{% endblock %}

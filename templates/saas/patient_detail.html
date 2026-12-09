@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}{{ patient.full_name }} - {{ t.app_name }}{% endblock %}
+{% block content %}
+<div class="card-clean p-4 mb-4">
+    <h2 class="fw-bold mb-1">{{ patient.full_name }}</h2>
+    <p class="text-muted mb-2">DOB: {{ patient.date_of_birth|default:"Not specified" }} • Emergency Contact: {{ patient.emergency_contact_name|default:"—" }} ({{ patient.emergency_contact_phone|default:"—" }})</p>
+    <div class="bg-light p-3 rounded border"><strong>Care Notes:</strong> {{ patient.care_notes|default:"No notes recorded." }}</div>
+</div>
+<div class="card-clean p-4">
+    <h5 class="fw-bold mb-3">Appointments</h5>
+    {% if appointments %}
+        <ul class="list-group list-group-flush">
+            {% for a in appointments %}
+            <li class="list-group-item px-0">Dr. {{ a.doctor_name }} — {{ a.appointment_datetime|date:"Y-m-d H:i" }} ({{ a.get_status_display }})</li>
+            {% endfor %}
+        </ul>
+    {% else %}
+        <p class="text-muted mb-0">No appointments linked to this patient.</p>
+    {% endif %}
+</div>
+{% endblock %}

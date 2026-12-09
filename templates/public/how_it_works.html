@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}How It Works - {{ t.app_name }}{% endblock %}
+{% block content %}
+<h1 class="fw-bold mb-4">How MediCare Elder Works</h1>
+<div class="row g-4">
+    <div class="col-md-3"><div class="card-clean p-4 h-100"><span class="badge bg-primary mb-2">Step 1</span><h5 class="fw-bold">Upload Prescription</h5><p class="text-muted mb-0">Take a photo or upload a prescription image securely.</p></div></div>
+    <div class="col-md-3"><div class="card-clean p-4 h-100"><span class="badge bg-primary mb-2">Step 2</span><h5 class="fw-bold">Verify Details</h5><p class="text-muted mb-0">Review OCR-extracted medicines and confirm dosages manually.</p></div></div>
+    <div class="col-md-3"><div class="card-clean p-4 h-100"><span class="badge bg-primary mb-2">Step 3</span><h5 class="fw-bold">Receive Reminders</h5><p class="text-muted mb-0">Get browser and voice alerts in English or Malayalam.</p></div></div>
+    <div class="col-md-3"><div class="card-clean p-4 h-100"><span class="badge bg-primary mb-2">Step 4</span><h5 class="fw-bold">Keep Family Informed</h5><p class="text-muted mb-0">Confirm TAKEN or NOT TAKEN; caregivers are notified automatically.</p></div></div>
+</div>
+{% endblock %}

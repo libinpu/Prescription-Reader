@@ -1,0 +1,198 @@
+:root {
+    --primary-teal: #0d5c63;
+    --primary-navy: #0f2942;
+    --accent-teal: #14919b;
+    --bg-soft: #f4f7fb;
+    --surface: #ffffff;
+    --border-color: #dce5ef;
+    --text-main: #0f2942;
+    --text-muted: #52677a;
+    --success-green: #16a34a;
+    --danger-red: #dc2626;
+    --warning-amber: #d97706;
+    --sidebar-width: 250px;
+}
+
+body {
+    font-family: 'Inter', 'Noto Sans Malayalam', system-ui, -apple-system, sans-serif;
+    background-color: var(--bg-soft);
+    color: var(--text-main);
+    font-size: 1.02rem;
+    line-height: 1.6;
+}
+
+.webapp-header {
+    background-color: #ffffff;
+    border-bottom: 1px solid var(--border-color);
+    box-shadow: 0 2px 8px rgba(15, 41, 66, 0.04);
+}
+
+.webapp-header .nav-link {
+    color: var(--text-muted);
+    font-weight: 600;
+    padding: 0.45rem 0.85rem;
+    border-radius: 999px;
+    transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.webapp-header .nav-link:hover,
+.webapp-header .nav-link.active {
+    background-color: #e6f4f5;
+    color: var(--primary-teal);
+}
+
+[data-bs-theme="dark"] .webapp-header {
+    background-color: #132742;
+    border-color: #233b5c;
+}
+
+.app-sidebar {
+    width: var(--sidebar-width);
+    background-color: var(--primary-navy);
+    color: #e2e8f0;
+    flex-shrink: 0;
+    display: flex;
+    flex-direction: column;
+    padding: 1.25rem 1rem;
+}
+
+.app-sidebar .brand {
+    font-size: 1.25rem;
+    font-weight: 700;
+    color: #ffffff;
+    text-decoration: none;
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    padding: 0.25rem 0.5rem 1.25rem;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+    margin-bottom: 1rem;
+}
+
+.app-sidebar .nav-link {
+    color: #cbd5e1;
+    font-weight: 500;
+    padding: 0.65rem 0.85rem;
+    border-radius: 8px;
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    margin-bottom: 0.25rem;
+    transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.app-sidebar .nav-link:hover,
+.app-sidebar .nav-link.active {
+    background-color: rgba(20, 145, 155, 0.25);
+    color: #ffffff;
+}
+
+.app-main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.app-topbar {
+    background-color: var(--surface);
+    border-bottom: 1px solid var(--border-color);
+    padding: 0.75rem 1.5rem;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+}
+
+.navbar-healthcare {
+    background-color: var(--primary-navy);
+    border-bottom: 3px solid var(--accent-teal);
+}
+
+.card-clean {
+    background-color: var(--surface);
+    border: 1px solid var(--border-color);
+    border-radius: 14px;
+    box-shadow: 0 4px 14px rgba(15, 41, 66, 0.05);
+}
+
+.stat-card {
+    border-left: 4px solid var(--primary-teal);
+}
+
+.stat-card.stat-success { border-left-color: var(--success-green); }
+.stat-card.stat-warning { border-left-color: var(--warning-amber); }
+.stat-card.stat-danger { border-left-color: var(--danger-red); }
+
+.btn-elder-lg {
+    min-height: 48px;
+    font-size: 1.05rem;
+    font-weight: 600;
+    padding: 0.65rem 1.35rem;
+    border-radius: 10px;
+}
+
+.btn-taken {
+    background-color: var(--success-green);
+    color: #ffffff;
+    border: none;
+    min-height: 50px;
+    font-size: 1.1rem;
+    font-weight: 700;
+    border-radius: 10px;
+}
+
+.btn-taken:hover { background-color: #15803d; color: #ffffff; }
+
+.btn-not-taken {
+    background-color: var(--danger-red);
+    color: #ffffff;
+    border: none;
+    min-height: 50px;
+    font-size: 1.1rem;
+    font-weight: 700;
+    border-radius: 10px;
+}
+
+.btn-not-taken:hover { background-color: #b91c1c; color: #ffffff; }
+
+.btn-primary-teal {
+    background-color: var(--primary-teal);
+    border-color: var(--primary-teal);
+    color: #ffffff;
+    font-weight: 600;
+    border-radius: 10px;
+}
+
+.btn-primary-teal:hover {
+    background-color: #09454a;
+    border-color: #09454a;
+    color: #ffffff;
+}
+
+.form-control, .form-select {
+    min-height: 44px;
+    border-radius: 8px;
+    border-color: #cbd5e1;
+}
+
+.form-control:focus, .form-select:focus {
+    border-color: var(--primary-teal);
+    box-shadow: 0 0 0 0.2rem rgba(13, 92, 99, 0.18);
+}
+
+.reminder-banner {
+    background-color: #fffbeb;
+    border: 2px solid var(--warning-amber);
+    border-radius: 12px;
+}
+
+[data-bs-theme="dark"] body { background-color: #0b192c; color: #e2e8f0; }
+[data-bs-theme="dark"] .app-topbar { background-color: #132742; border-color: #233b5c; }
+[data-bs-theme="dark"] .card-clean { background-color: #132742; border-color: #233b5c; color: #e2e8f0; }
+
+@media (max-width: 991.98px) {
+    .app-sidebar {
+        display: none;
+    }
+}

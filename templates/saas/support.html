@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Support Centre - {{ t.app_name }}{% endblock %}
+{% block content %}
+<h2 class="fw-bold mb-4"><i class="bi bi-life-preserver me-2"></i>Customer Support Centre</h2>
+<div class="row g-4">
+    <div class="col-lg-5">
+        <div class="card-clean p-4">
+            <h5 class="fw-bold mb-3">Open a Support Ticket</h5>
+            <form method="POST" action="{% url 'support_create' %}">
+                {% csrf_token %}
+                <div class="mb-3"><label class="form-label fw-semibold">Subject *</label><input type="text" name="subject" class="form-control" required></div>
+                <div class="mb-3">
+                    <label class="form-label fw-semibold">Priority</label>
+                    <select name="priority" class="form-select">
+                        <option value="low">Low</option>
+                        <option value="normal" selected>Normal</option>
+                        <option value="high">High</option>
+                    </select>
+                </div>
+                <div class="mb-3"><label class="form-label fw-semibold">Message *</label><textarea name="message" class="form-control" rows="4" required></textarea></div>
+                <button type="submit" class="btn btn-primary-teal btn-elder-lg w-100">Submit Ticket</button>
+            </form>
+        </div>
+    </div>
+    <div class="col-lg-7">
+        <div class="card-clean p-4">
+            <h5 class="fw-bold mb-3">Your Support Tickets</h5>
+            {% if tickets %}
+                <div class="list-group list-group-flush">
+                    {% for tk in tickets %}
+                    <div class="list-group-item px-0">
+                        <div class="d-flex justify-content-between">
+                            <strong>{{ tk.subject }}</strong>
+                            <span class="badge bg-secondary">{{ tk.get_status_display }}</span>
+                        </div>
+                        <small class="text-muted">Priority: {{ tk.get_priority_display }} • {{ tk.created_at|date:"Y-m-d H:i" }}</small>
+                    </div>
+                    {% endfor %}
+                </div>
+            {% else %}
+                <p class="text-muted mb-0">No support tickets yet.</p>
+            {% endif %}
+        </div>
+    </div>
+</div>
+{% endblock %}

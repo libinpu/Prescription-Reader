@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Patients - {{ t.app_name }}{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-4">
+    <div>
+        <h2 class="fw-bold mb-0"><i class="bi bi-person-vcard me-2"></i>Patient Profiles</h2>
+        <small class="text-muted">Workspace: {{ workspace.name }} ({{ workspace.get_workspace_type_display }})</small>
+    </div>
+</div>
+<div class="row g-4">
+    <div class="col-lg-5">
+        <div class="card-clean p-4">
+            <h5 class="fw-bold mb-3">Add Patient Profile</h5>
+            <form method="POST" action="{% url 'patients_add' %}">
+                {% csrf_token %}
+                <div class="mb-3"><label class="form-label fw-semibold">Full Name *</label><input type="text" name="full_name" class="form-control" required></div>
+                <div class="mb-3"><label class="form-label fw-semibold">Date of Birth</label><input type="date" name="date_of_birth" class="form-control"></div>
+                <div class="mb-3"><label class="form-label fw-semibold">Emergency Contact Name</label><input type="text" name="emergency_contact_name" class="form-control"></div>
+                <div class="mb-3"><label class="form-label fw-semibold">Emergency Contact Phone</label><input type="text" name="emergency_contact_phone" class="form-control"></div>
+                <div class="mb-3"><label class="form-label fw-semibold">Care Notes</label><textarea name="care_notes" class="form-control" rows="2"></textarea></div>
+                <button type="submit" class="btn btn-primary-teal btn-elder-lg w-100">Save Patient</button>
+            </form>
+        </div>
+    </div>
+    <div class="col-lg-7">
+        <div class="card-clean p-4">
+            <h5 class="fw-bold mb-3">Workspace Patients</h5>
+            {% if patients %}
+                <div class="list-group list-group-flush">
+                    {% for p in patients %}
+                    <div class="list-group-item px-0 d-flex justify-content-between align-items-center">
+                        <div>
+                            <a href="{% url 'patients_detail' p.id %}" class="fw-bold text-decoration-none">{{ p.full_name }}</a>
+                            <div class="small text-muted">Emergency: {{ p.emergency_contact_name|default:"—" }} {{ p.emergency_contact_phone }}</div>
+                        </div>
+                        <a href="{% url 'patients_detail' p.id %}" class="btn btn-sm btn-outline-primary">View</a>
+                    </div>
+                    {% endfor %}
+                </div>
+            {% else %}
+                <p class="text-muted mb-0">No patient profiles added yet.</p>
+            {% endif %}
+        </div>
+    </div>
+</div>
+{% endblock %}

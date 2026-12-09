@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Pricing - {{ t.app_name }}{% endblock %}
+{% block content %}
+<div class="text-center mb-5">
+    <h1 class="fw-bold">Simple, Transparent Plans</h1>
+    <p class="text-muted">Start free for personal use, or upgrade for multi-patient family and care organisation workspaces.</p>
+</div>
+<div class="row g-4">
+    {% for plan in plans %}
+    <div class="col-md-4">
+        <div class="card-clean p-4 h-100 d-flex flex-column">
+            <h4 class="fw-bold">{{ plan.name }}</h4>
+            <div class="fs-2 fw-bold my-2">₹{{ plan.monthly_price_inr }}<span class="fs-6 text-muted">/month</span></div>
+            <div class="text-muted small mb-3">or ₹{{ plan.annual_price_inr }}/year</div>
+            <p class="text-muted flex-grow-1">{{ plan.features_summary }}</p>
+            <div class="small mb-3">
+                <div><i class="bi bi-check2 text-success me-1"></i>Up to {{ plan.max_patients }} patient(s)</div>
+                <div><i class="bi bi-check2 text-success me-1"></i>Up to {{ plan.max_caregivers }} caregiver(s)</div>
+            </div>
+            <a href="{% if user.is_authenticated %}{% url 'subscriptions_index' %}{% else %}{% url 'register' %}{% endif %}" class="btn btn-primary-teal btn-elder-lg w-100">
+                {% if plan.monthly_price_inr == 0 %}Start Free{% else %}Choose {{ plan.name }}{% endif %}
+            </a>
+        </div>
+    </div>
+    {% endfor %}
+</div>
+{% endblock %}

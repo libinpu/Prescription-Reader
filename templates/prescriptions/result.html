@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+{% block title %}OCR Result - {{ t.app_name }}{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-4">
+    <h2 class="fw-bold mb-0">OCR Extraction Result</h2>
+    <a href="{% url 'prescription_verify' rx.id %}" class="btn btn-primary-teal btn-elder-lg">
+        <i class="bi bi-check2-square me-2"></i>Verify &amp; Add Medicines
+    </a>
+</div>
+<div class="row g-4">
+    <div class="col-lg-5">
+        <div class="card-clean p-3">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+                <h5 class="fw-bold mb-0">Uploaded Image</h5>
+                <div class="btn-group btn-group-sm">
+                    <button type="button" class="btn btn-outline-secondary" onclick="zoomRx(1.2)">+</button>
+                    <button type="button" class="btn btn-outline-secondary" onclick="zoomRx(0.8)">-</button>
+                    <button type="button" class="btn btn-outline-secondary" onclick="resetRxZoom()">Reset</button>
+                </div>
+            </div>
+            <div class="overflow-auto border rounded" style="max-height: 520px;">
+                <img id="rxZoomImg" src="{% url 'prescription_image' rx.id %}" alt="Prescription" class="img-fluid" style="transform-origin: top left; transition: transform 0.15s;">
+            </div>
+        </div>
+    </div>
+    <div class="col-lg-7">
+        <div class="card-clean p-4 mb-4">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+                <h5 class="fw-bold mb-0">Extracted Text</h5>
+                {% if ocr_meta.providers %}
+                    <span class="badge bg-info text-dark">{{ ocr_meta.providers|join:" + " }}</span>
+                {% endif %}
+            </div>
+            {% if rx.extracted_text %}
+                <pre class="bg-light p-3 rounded border" style="white-space: pre-wrap;">{{ rx.extracted_text }}</pre>
+                {% if ocr_meta.trocr_text %}
+                    <details class="mt-2" open>
+                        <summary class="small fw-semibold text-primary" style="cursor: pointer;">Microsoft TrOCR Handwritten Output</summary>
+                        <pre class="bg-light p-2 rounded border mt-2 small" style="white-space: pre-wrap;">{{ ocr_meta.trocr_text }}</pre>
+                    </details>
+                {% endif %}
+                {% if ocr_meta.tesseract_text and ocr_meta.handwriting_text %}
+                    <details class="mt-2">
+                        <summary class="small text-muted" style="cursor: pointer;">Compare Tesseract Printed OCR Output</summary>
+                        <pre class="bg-light p-2 rounded border mt-2 small" style="white-space: pre-wrap;">{{ ocr_meta.tesseract_text }}</pre>
+                    </details>
+                {% endif %}
+            {% else %}
+                <div class="alert alert-warning mb-0">No text was extracted. You can still enter medicines manually on the verification page.</div>
+            {% endif %}
+        </div>
+        <div class="card-clean p-4">
+            <h5 class="fw-bold mb-3">Detected Medicine Candidates ({{ candidates|length }})</h5>
+            {% if candidates %}
+                <ul class="list-group list-group-flush">
+                    {% for c in candidates %}
+                    <li class="list-group-item px-0">
+                        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                            <div>
+                                <strong>{{ c.medicine_name|default:"Unknown Name" }}</strong> — {{ c.dosage|default:"Unknown Dosage" }} ({{ c.frequency|default:"Unspecified" }})
+                            </div>
+                            {% if c.verification_status %}
+                                <span class="badge {% if c.verification_status == 'READY FOR REVIEW' %}bg-info text-dark{% else %}bg-warning text-dark{% endif %}">{{ c.verification_status }}</span>
+                            {% endif %}
+                        </div>
+                        {% if c.suggestions %}
+                            <div class="small text-muted mt-1">
+                                Suggested: {% for s in c.suggestions %}<span class="badge bg-light text-dark border me-1">{{ s.matched_name }} ({{ s.generic_name }}, {{ s.similarity }}%)</span>{% endfor %}
+                                {% if c.suggestions.0.description %}
+                                    <div class="text-muted mt-1"><i class="bi bi-info-circle me-1"></i>{{ c.suggestions.0.description }}</div>
+                                {% endif %}
+                            </div>
+                        {% endif %}
+                    </li>
+                    {% endfor %}
+                </ul>
+            {% else %}
+                <p class="text-muted mb-0">No structured medicine lines detected automatically. Click "Verify &amp; Add Medicines" to enter details manually.</p>
+            {% endif %}
+        </div>
+    </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+let rxScale = 1;
+function zoomRx(factor) {
+    rxScale = Math.min(3, Math.max(0.5, rxScale * factor));
+    const img = document.getElementById('rxZoomImg');
+    if (img) img.style.transform = `scale(${rxScale})`;
+}
+function resetRxZoom() {
+    rxScale = 1;
+    const img = document.getElementById('rxZoomImg');
+    if (img) img.style.transform = 'scale(1)';
+}
+</script>
+{% endblock %}

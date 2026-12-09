@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}FAQ - {{ t.app_name }}{% endblock %}
+{% block content %}
+<div class="card-clean p-4 p-md-5">
+    <h1 class="fw-bold mb-4">Frequently Asked Questions</h1>
+    <div class="mb-4">
+        <h5 class="fw-bold">Is OCR output automatically added to my medicine schedule?</h5>
+        <p class="text-muted">No. For medical safety, every OCR-extracted medicine must be manually reviewed and confirmed by the user or an authorized caregiver before any reminder is scheduled.</p>
+    </div>
+    <div class="mb-4">
+        <h5 class="fw-bold">Does it support Malayalam?</h5>
+        <p class="text-muted">Yes. The interface supports instant English and Malayalam switching, and voice reminders use Malayalam Speech Synthesis when available on the device.</p>
+    </div>
+    <div class="mb-0">
+        <h5 class="fw-bold">How are prescription images protected?</h5>
+        <p class="text-muted">Prescription images are stored privately and served only through authenticated, owner-verified Django views.</p>
+    </div>
+</div>
+{% endblock %}

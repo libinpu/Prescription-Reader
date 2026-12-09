@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}{{ t.edit }} {{ med.medicine_name }} - {{ t.app_name }}{% endblock %}
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-lg-8">
+        <div class="card-clean p-4">
+            <h2 class="fw-bold mb-3">{{ t.edit }}: {{ med.medicine_name }}</h2>
+            <form method="POST">
+                {% csrf_token %}
+                <div class="row g-3 mb-3">
+                    <div class="col-md-6">
+                        <label class="form-label fw-semibold">{{ t.medicine_name }} *</label>
+                        <input type="text" name="medicine_name" class="form-control" value="{{ med.medicine_name }}" required>
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label fw-semibold">{{ t.dosage }} *</label>
+                        <input type="text" name="dosage" class="form-control" value="{{ med.dosage }}" required>
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label fw-semibold">Frequency *</label>
+                        <input type="text" name="frequency" class="form-control" value="{{ med.frequency }}" required>
+                    </div>
+                </div>
+                <div class="row g-3 mb-3">
+                    <div class="col-md-4">
+                        <label class="form-label fw-semibold">Morning Time</label>
+                        <input type="time" name="morning_time" class="form-control" value="{{ schedule_map.morning|default:'' }}">
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label fw-semibold">Afternoon Time</label>
+                        <input type="time" name="afternoon_time" class="form-control" value="{{ schedule_map.afternoon|default:'' }}">
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label fw-semibold">Night Time</label>
+                        <input type="time" name="night_time" class="form-control" value="{{ schedule_map.night|default:'' }}">
+                    </div>
+                </div>
+                <div class="row g-3 mb-3">
+                    <div class="col-md-4">
+                        <label class="form-label fw-semibold">Food Instruction</label>
+                        <select name="food_instruction" class="form-select">
+                            <option value="after_food" {% if med.food_instruction == 'after_food' %}selected{% endif %}>{{ t.after_food }}</option>
+                            <option value="before_food" {% if med.food_instruction == 'before_food' %}selected{% endif %}>{{ t.before_food }}</option>
+                            <option value="with_food" {% if med.food_instruction == 'with_food' %}selected{% endif %}>{{ t.with_food }}</option>
+                            <option value="any_time" {% if med.food_instruction == 'any_time' %}selected{% endif %}>{{ t.any_time }}</option>
+                        </select>
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label fw-semibold">Start Date</label>
+                        <input type="date" name="start_date" class="form-control" value="{{ med.start_date|date:'Y-m-d' }}">
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label fw-semibold">End Date</label>
+                        <input type="date" name="end_date" class="form-control" value="{% if med.end_date %}{{ med.end_date|date:'Y-m-d' }}{% endif %}">
+                    </div>
+                </div>
+                <div class="mb-4">
+                    <label class="form-label fw-semibold">Additional Instructions</label>
+                    <textarea name="additional_instructions" class="form-control" rows="2">{{ med.additional_instructions|default:'' }}</textarea>
+                </div>
+                <div class="d-flex gap-2">
+                    <button type="submit" class="btn btn-primary-teal btn-elder-lg">{{ t.save }}</button>
+                    <a href="{% url 'medicines_index' %}" class="btn btn-outline-secondary btn-elder-lg">{{ t.cancel }}</a>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+{% endblock %}

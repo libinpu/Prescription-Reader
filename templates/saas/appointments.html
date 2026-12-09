@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}Doctor Appointments - {{ t.app_name }}{% endblock %}
+{% block content %}
+<h2 class="fw-bold mb-4"><i class="bi bi-calendar-event me-2"></i>Doctor Appointments</h2>
+<div class="row g-4">
+    <div class="col-lg-5">
+        <div class="card-clean p-4">
+            <h5 class="fw-bold mb-3">Schedule Appointment</h5>
+            <form method="POST" action="{% url 'appointments_add' %}">
+                {% csrf_token %}
+                <div class="mb-3"><label class="form-label fw-semibold">Doctor Name *</label><input type="text" name="doctor_name" class="form-control" required></div>
+                <div class="mb-3"><label class="form-label fw-semibold">Specialty</label><input type="text" name="specialty" class="form-control" placeholder="e.g. Cardiology"></div>
+                <div class="mb-3"><label class="form-label fw-semibold">Contact Phone</label><input type="text" name="contact_phone" class="form-control"></div>
+                <div class="mb-3"><label class="form-label fw-semibold">Appointment Date &amp; Time *</label><input type="datetime-local" name="appointment_datetime" class="form-control" required></div>
+                <div class="mb-3"><label class="form-label fw-semibold">Follow-up Date</label><input type="date" name="follow_up_date" class="form-control"></div>
+                <div class="mb-3">
+                    <label class="form-label fw-semibold">Patient (Optional)</label>
+                    <select name="patient_id" class="form-select">
+                        <option value="">Self</option>
+                        {% for p in patients %}<option value="{{ p.id }}">{{ p.full_name }}</option>{% endfor %}
+                    </select>
+                </div>
+                <div class="mb-3"><label class="form-label fw-semibold">Visit Notes</label><textarea name="visit_notes" class="form-control" rows="2"></textarea></div>
+                <button type="submit" class="btn btn-primary-teal btn-elder-lg w-100">Save Appointment</button>
+            </form>
+        </div>
+    </div>
+    <div class="col-lg-7">
+        <div class="card-clean p-4">
+            <h5 class="fw-bold mb-3">Upcoming &amp; Past Appointments</h5>
+            {% if appointments %}
+                <div class="list-group list-group-flush">
+                    {% for a in appointments %}
+                    <div class="list-group-item px-0 d-flex justify-content-between align-items-center">
+                        <div>
+                            <div class="fw-bold">Dr. {{ a.doctor_name }} <small class="text-muted">{{ a.specialty }}</small></div>
+                            <div class="small text-muted">{{ a.appointment_datetime|date:"Y-m-d H:i" }} • Status: {{ a.get_status_display }}</div>
+                        </div>
+                        {% if a.status == 'scheduled' %}
+                        <form method="POST" action="{% url 'appointments_complete' a.id %}">
+                            {% csrf_token %}
+                            <button type="submit" class="btn btn-sm btn-outline-success">Complete</button>
+                        </form>
+                        {% endif %}
+                    </div>
+                    {% endfor %}
+                </div>
+            {% else %}
+                <p class="text-muted mb-0">No appointments scheduled.</p>
+            {% endif %}
+        </div>
+    </div>
+</div>
+{% endblock %}

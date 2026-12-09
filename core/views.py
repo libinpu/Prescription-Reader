@@ -1,0 +1,747 @@
+import os
+import secrets
+from datetime import date, datetime, timedelta
+
+from django.conf import settings
+from django.contrib import messages
+from django.contrib.auth import authenticate, login, logout
+from django.contrib.auth.decorators import login_required
+from django.core.paginator import Paginator
+from django.http import FileResponse, Http404, JsonResponse
+from django.shortcuts import get_object_or_404, redirect, render
+from django.views.decorators.http import require_POST
+
+from core.forms import LoginForm, RegistrationForm
+from core.models import (
+    CaregiverLink,
+    DoseRecord,
+    Medicine,
+    MedicineSchedule,
+    Notification,
+    Prescription,
+    User,
+    UserSettings,
+)
+from core.ocr_service import check_tesseract_status, extract_text_from_image, parse_prescription_text
+from core.scheduler import ensure_daily_dose_records, notify_caregivers
+
+
+def _parse_date(value: str, default=None):
+    if not value:
+        return default
+    try:
+        return datetime.strptime(value.strip(), '%Y-%m-%d').date()
+    except ValueError:
+        return None
+
+
+def landing(request):
+    if request.user.is_authenticated:
+        return redirect('dashboard')
+    return render(request, 'landing.html')
+
+
+def register_view(request):
+    if request.user.is_authenticated:
+        return redirect('dashboard')
+    form = RegistrationForm(request.POST or None)
+    if request.method == 'POST' and form.is_valid():
+        User.objects.create_user(
+            email=form.cleaned_data['email'],
+            name=form.cleaned_data['name'].strip(),
+            phone=form.cleaned_data['phone'].strip(),
+            password=form.cleaned_data['password'],
+            role=form.cleaned_data['role'],
+            language=form.cleaned_data['language'],
+        )
+        messages.success(request, 'Account created successfully. You can now log in.')
+        return redirect('login')
+    return render(request, 'auth/register.html', {'form': form})
+
+
+def login_view(request):
+    if request.user.is_authenticated:
+        return redirect('dashboard')
+    form = LoginForm(request.POST or None)
+    if request.method == 'POST' and form.is_valid():
+        email = form.cleaned_data['email'].strip().lower()
+        user = authenticate(request, username=email, password=form.cleaned_data['password'])
+        if user is None:
+            messages.error(request, 'Invalid email or password.')
+            return render(request, 'auth/login.html', {'form': form})
+        login(request, user)
+        request.session['lang'] = user.language
+        next_url = request.GET.get('next')
+        if next_url and next_url.startswith('/'):
+            return redirect(next_url)
+        return redirect('dashboard')
+    return render(request, 'auth/login.html', {'form': form})
+
+
+@login_required
+@require_POST
+def logout_view(request):
+    logout(request)
+    messages.info(request, 'You have been logged out.')
+    return redirect('landing')
+
+
+def set_language(request, lang_code):
+    if lang_code not in ('en', 'ml'):
+        lang_code = 'en'
+    request.session['lang'] = lang_code
+    if request.user.is_authenticated:
+        request.user.language = lang_code
+        request.user.save(update_fields=['language'])
+        UserSettings.objects.update_or_create(user=request.user, defaults={'language': lang_code})
+    referer = request.META.get('HTTP_REFERER')
+    if referer:
+        return redirect(referer)
+    return redirect('dashboard' if request.user.is_authenticated else 'landing')
+
+
+@login_required
+def dashboard(request):
+    if request.user.is_caregiver:
+        return redirect('caregiver_dashboard')
+
+    today = date.today()
+    ensure_daily_dose_records(request.user.id, today)
+
+    active_medicines = Medicine.objects.filter(user=request.user, is_active=True)
+    today_doses = list(
+        DoseRecord.objects.filter(user=request.user, scheduled_date=today)
+        .select_related('medicine')
+        .order_by('scheduled_time')
+    )
+
+    total_doses = len(today_doses)
+    completed_doses = sum(1 for d in today_doses if d.status == 'taken')
+    pending_doses = sum(1 for d in today_doses if d.status == 'pending')
+    missed_doses = sum(1 for d in today_doses if d.status in ('missed', 'unacknowledged', 'not_taken'))
+
+    now_hhmm = datetime.now().strftime('%H:%M')
+    next_dose = next((d for d in today_doses if d.status == 'pending' and d.scheduled_time >= now_hhmm), None)
+    if not next_dose:
+        next_dose = next((d for d in today_doses if d.status == 'pending'), None)
+
+    recent_activity = (
+        DoseRecord.objects.filter(user=request.user, response_time__isnull=False)
+        .select_related('medicine')
+        .order_by('-response_time')[:8]
+    )
+
+    return render(request, 'dashboard/elderly.html', {
+        'today': today,
+        'total_medicines': active_medicines.count(),
+        'total_doses': total_doses,
+        'completed_doses': completed_doses,
+        'pending_doses': pending_doses,
+        'missed_doses': missed_doses,
+        'next_dose': next_dose,
+        'today_doses': today_doses,
+        'recent_activity': recent_activity,
+    })
+
+
+@login_required
+def caregiver_dashboard(request):
+    if not request.user.is_caregiver:
+        return redirect('dashboard')
+
+    today = date.today()
+    approved_links = CaregiverLink.objects.filter(caregiver_user=request.user, status='approved').select_related('elderly_user')
+
+    elder_summaries = []
+    for link in approved_links:
+        elder = link.elderly_user
+        ensure_daily_dose_records(elder.id, today)
+        doses = list(
+            DoseRecord.objects.filter(user=elder, scheduled_date=today)
+            .select_related('medicine')
+            .order_by('scheduled_time')
+        )
+        elder_summaries.append({
+            'elder': elder,
+            'doses': doses,
+            'taken': sum(1 for d in doses if d.status == 'taken'),
+            'not_taken': sum(1 for d in doses if d.status == 'not_taken'),
+            'missed': sum(1 for d in doses if d.status in ('missed', 'unacknowledged')),
+            'pending': sum(1 for d in doses if d.status == 'pending'),
+        })
+
+    notifications = Notification.objects.filter(recipient=request.user).order_by('-created_at')[:20]
+    return render(request, 'dashboard/caregiver.html', {
+        'today': today,
+        'elder_summaries': elder_summaries,
+        'notifications': notifications,
+    })
+
+
+@login_required
+def profile_view(request):
+    if request.method == 'POST':
+        name = request.POST.get('name', '').strip()
+        phone = request.POST.get('phone', '').strip()
+        if not name or not phone:
+            messages.error(request, 'Name and phone number are required.')
+        else:
+            request.user.name = name
+            request.user.phone = phone
+            request.user.save(update_fields=['name', 'phone'])
+            messages.success(request, 'Profile updated successfully.')
+        return redirect('profile')
+    return render(request, 'dashboard/profile.html')
+
+
+@login_required
+def settings_view(request):
+    user_settings, _ = UserSettings.objects.get_or_create(
+        user=request.user, defaults={'language': request.user.language}
+    )
+    if request.method == 'POST':
+        lang = request.POST.get('language', 'en')
+        if lang not in ('en', 'ml'):
+            lang = 'en'
+        request.user.language = lang
+        request.user.save(update_fields=['language'])
+        user_settings.language = lang
+        user_settings.voice_reminders_enabled = 'voice_reminders_enabled' in request.POST
+        user_settings.browser_notifications_enabled = 'browser_notifications_enabled' in request.POST
+        user_settings.notify_caregiver_on_taken = 'notify_caregiver_on_taken' in request.POST
+        user_settings.notify_caregiver_on_not_taken = 'notify_caregiver_on_not_taken' in request.POST
+        user_settings.notify_caregiver_on_missed = 'notify_caregiver_on_missed' in request.POST
+        try:
+            grace = int(request.POST.get('reminder_grace_period', 30))
+            user_settings.reminder_grace_period = max(5, min(180, grace))
+        except ValueError:
+            user_settings.reminder_grace_period = 30
+        user_settings.save()
+        messages.success(request, 'Settings saved successfully.')
+        return redirect('settings')
+    return render(request, 'dashboard/settings.html', {'settings': user_settings})
+
+
+@login_required
+def prescriptions_index(request):
+    items = Prescription.objects.filter(user=request.user).order_by('-upload_date')
+    return render(request, 'prescriptions/index.html', {'prescriptions': items})
+
+
+@login_required
+def prescription_upload(request):
+    if request.method == 'POST':
+        uploaded = request.FILES.get('prescription_image')
+        if not uploaded:
+            messages.error(request, 'Please select a prescription image to upload.')
+            return redirect('prescription_upload')
+
+        ext = uploaded.name.rsplit('.', 1)[-1].lower() if '.' in uploaded.name else ''
+        if ext not in settings.ALLOWED_IMAGE_EXTENSIONS:
+            messages.error(request, 'Unsupported file type. Please upload JPG, JPEG, PNG, WEBP, BMP, or TIFF.')
+            return redirect('prescription_upload')
+
+        rx = Prescription.objects.create(
+            user=request.user,
+            image=uploaded,
+            original_filename=uploaded.name,
+            processing_status='pending',
+        )
+        crop_dir = os.path.join(settings.MEDIA_ROOT, 'prescriptions', 'crops')
+        ocr_result = extract_text_from_image(rx.image.path, settings.TESSERACT_CMD, crop_dir=crop_dir)
+        rx.extracted_text = ocr_result.get('text') or ''
+        rx.processing_status = 'processed' if ocr_result['success'] else 'failed'
+        rx.save(update_fields=['extracted_text', 'processing_status'])
+        request.session[f'rx_meta_{rx.id}'] = {
+            'providers': ocr_result.get('providers', []),
+            'tesseract_text': ocr_result.get('tesseract_text', ''),
+            'handwriting_text': ocr_result.get('handwriting_text', ''),
+            'trocr_text': ocr_result.get('trocr_text', ''),
+            'quality_indicator': ocr_result.get('quality_indicator', ''),
+            'line_crops': ocr_result.get('line_crops', []),
+        }
+
+        if ocr_result.get('warning'):
+            messages.warning(request, ocr_result['warning'])
+        if not ocr_result['success']:
+            messages.warning(request, ocr_result['error'])
+        else:
+            messages.success(request, 'Prescription uploaded and text extracted. Please verify the details below.')
+        return redirect('prescription_result', rx_id=rx.id)
+
+    previous = Prescription.objects.filter(user=request.user).order_by('-upload_date')
+    ocr_status = check_tesseract_status(settings.TESSERACT_CMD)
+    return render(request, 'prescriptions/upload.html', {'prescriptions': previous, 'ocr_status': ocr_status})
+
+
+@login_required
+def prescription_result(request, rx_id):
+    rx = get_object_or_404(Prescription, id=rx_id, user=request.user)
+    candidates = parse_prescription_text(rx.extracted_text or '')
+    ocr_meta = request.session.get(f'rx_meta_{rx.id}', {})
+    return render(request, 'prescriptions/result.html', {'rx': rx, 'candidates': candidates, 'ocr_meta': ocr_meta})
+
+
+@login_required
+def prescription_verify(request, rx_id):
+    rx = get_object_or_404(Prescription, id=rx_id, user=request.user)
+    if request.method == 'POST':
+        names = request.POST.getlist('medicine_name')
+        dosages = request.POST.getlist('dosage')
+        frequencies = request.POST.getlist('frequency')
+        food_instructions = request.POST.getlist('food_instruction')
+        mornings = request.POST.getlist('morning_time')
+        afternoons = request.POST.getlist('afternoon_time')
+        nights = request.POST.getlist('night_time')
+        notes_list = request.POST.getlist('additional_instructions')
+
+        saved_count = 0
+        for idx, name in enumerate(names):
+            med_name = name.strip()
+            dosage = dosages[idx].strip() if idx < len(dosages) else ''
+            if not med_name or not dosage:
+                continue
+            freq = frequencies[idx].strip() if idx < len(frequencies) and frequencies[idx].strip() else 'As directed'
+            food = food_instructions[idx] if idx < len(food_instructions) else 'after_food'
+            notes = notes_list[idx].strip() if idx < len(notes_list) else ''
+
+            med = Medicine.objects.create(
+                user=request.user,
+                prescription=rx,
+                medicine_name=med_name,
+                dosage=dosage,
+                frequency=freq,
+                food_instruction=food,
+                start_date=date.today(),
+                end_date=date.today() + timedelta(days=30),
+                additional_instructions=notes,
+                is_active=True,
+            )
+            m_time = mornings[idx].strip() if idx < len(mornings) else ''
+            a_time = afternoons[idx].strip() if idx < len(afternoons) else ''
+            n_time = nights[idx].strip() if idx < len(nights) else ''
+            seen_times = set()
+            for label, t_val in (('morning', m_time), ('afternoon', a_time), ('night', n_time)):
+                if t_val and t_val not in seen_times:
+                    seen_times.add(t_val)
+                    MedicineSchedule.objects.create(
+                        medicine=med, period_label=label, scheduled_time=t_val, reminder_enabled=True
+                    )
+            saved_count += 1
+
+        if saved_count == 0:
+            messages.error(request, 'Please provide at least one valid medicine name and dosage before confirming.')
+            return redirect('prescription_verify', rx_id=rx.id)
+
+        rx.processing_status = 'verified'
+        rx.save(update_fields=['processing_status'])
+        from core.models import AuditLog
+        AuditLog.objects.create(
+            user=request.user,
+            action='medicine_verified_and_saved',
+            target_type='Prescription',
+            target_id=str(rx.id),
+            ip_address=request.META.get('REMOTE_ADDR'),
+        )
+        messages.success(request, f'{saved_count} verified medicine(s) added to your schedule.')
+        return redirect('medicines_index')
+
+    candidates = parse_prescription_text(rx.extracted_text or '')
+    return render(request, 'prescriptions/verify.html', {'rx': rx, 'candidates': candidates})
+
+
+@login_required
+@require_POST
+def prescription_delete(request, rx_id):
+    rx = get_object_or_404(Prescription, id=rx_id, user=request.user)
+    if rx.image and os.path.isfile(rx.image.path):
+        try:
+            os.remove(rx.image.path)
+        except OSError:
+            pass
+    rx.delete()
+    messages.info(request, 'Prescription deleted.')
+    return redirect('prescription_upload')
+
+
+@login_required
+def prescription_image(request, rx_id):
+    rx = get_object_or_404(Prescription, id=rx_id, user=request.user)
+    if not rx.image or not os.path.isfile(rx.image.path):
+        raise Http404('Image not found')
+    return FileResponse(open(rx.image.path, 'rb'))
+
+
+@login_required
+def medicines_index(request):
+    meds = Medicine.objects.filter(user=request.user).prefetch_related('schedules').order_by('-is_active', '-created_at')
+    return render(request, 'medicines/index.html', {'medicines': meds})
+
+
+@login_required
+def medicines_schedule(request):
+    meds = Medicine.objects.filter(user=request.user, is_active=True).prefetch_related('schedules').order_by('medicine_name')
+    return render(request, 'medicines/schedule.html', {'medicines': meds})
+
+
+@login_required
+def medicines_add(request):
+    prescriptions = Prescription.objects.filter(user=request.user).order_by('-upload_date')
+    if request.method == 'POST':
+        name = request.POST.get('medicine_name', '').strip()
+        dosage = request.POST.get('dosage', '').strip()
+        frequency = request.POST.get('frequency', '').strip()
+        food_instruction = request.POST.get('food_instruction', 'after_food')
+        start_str = request.POST.get('start_date', '')
+        end_str = request.POST.get('end_date', '')
+        rx_id_str = request.POST.get('prescription_id', '')
+        notes = request.POST.get('additional_instructions', '').strip()
+        morning_time = request.POST.get('morning_time', '').strip()
+        afternoon_time = request.POST.get('afternoon_time', '').strip()
+        night_time = request.POST.get('night_time', '').strip()
+
+        if not name or not dosage or not frequency:
+            messages.error(request, 'Medicine name, dosage, and frequency are required.')
+            return render(request, 'medicines/add.html', {'prescriptions': prescriptions, 'today': date.today().isoformat()})
+
+        start_dt = _parse_date(start_str, default=date.today())
+        end_dt = _parse_date(end_str) if end_str else None
+        if start_dt is None or (end_str and end_dt is None):
+            messages.error(request, 'Invalid date format.')
+            return render(request, 'medicines/add.html', {'prescriptions': prescriptions, 'today': date.today().isoformat()})
+        if end_dt and end_dt < start_dt:
+            messages.error(request, 'End date cannot be earlier than start date.')
+            return render(request, 'medicines/add.html', {'prescriptions': prescriptions, 'today': date.today().isoformat()})
+        if not any([morning_time, afternoon_time, night_time]):
+            messages.error(request, 'Please specify at least one scheduled time (Morning, Afternoon, or Night).')
+            return render(request, 'medicines/add.html', {'prescriptions': prescriptions, 'today': date.today().isoformat()})
+
+        rx = Prescription.objects.filter(id=int(rx_id_str), user=request.user).first() if rx_id_str.isdigit() else None
+        med = Medicine.objects.create(
+            user=request.user,
+            prescription=rx,
+            medicine_name=name,
+            dosage=dosage,
+            frequency=frequency,
+            food_instruction=food_instruction,
+            start_date=start_dt,
+            end_date=end_dt,
+            additional_instructions=notes,
+            is_active=True,
+        )
+        seen_times = set()
+        for label, t_val in (('morning', morning_time), ('afternoon', afternoon_time), ('night', night_time)):
+            if t_val and t_val not in seen_times:
+                seen_times.add(t_val)
+                MedicineSchedule.objects.create(
+                    medicine=med, period_label=label, scheduled_time=t_val, reminder_enabled=True
+                )
+        messages.success(request, f'{name} added to your medicine list.')
+        return redirect('medicines_index')
+
+    return render(request, 'medicines/add.html', {'prescriptions': prescriptions, 'today': date.today().isoformat()})
+
+
+@login_required
+def medicines_edit(request, med_id):
+    med = get_object_or_404(Medicine, id=med_id, user=request.user)
+    if request.method == 'POST':
+        name = request.POST.get('medicine_name', '').strip()
+        dosage = request.POST.get('dosage', '').strip()
+        frequency = request.POST.get('frequency', '').strip()
+        food_instruction = request.POST.get('food_instruction', 'after_food')
+        start_str = request.POST.get('start_date', '')
+        end_str = request.POST.get('end_date', '')
+        notes = request.POST.get('additional_instructions', '').strip()
+        morning_time = request.POST.get('morning_time', '').strip()
+        afternoon_time = request.POST.get('afternoon_time', '').strip()
+        night_time = request.POST.get('night_time', '').strip()
+
+        if not name or not dosage or not frequency:
+            messages.error(request, 'Medicine name, dosage, and frequency are required.')
+            return redirect('medicines_edit', med_id=med.id)
+
+        start_dt = _parse_date(start_str, default=med.start_date)
+        end_dt = _parse_date(end_str) if end_str else None
+        if end_dt and end_dt < start_dt:
+            messages.error(request, 'End date cannot be earlier than start date.')
+            return redirect('medicines_edit', med_id=med.id)
+
+        med.medicine_name = name
+        med.dosage = dosage
+        med.frequency = frequency
+        med.food_instruction = food_instruction
+        med.start_date = start_dt
+        med.end_date = end_dt
+        med.additional_instructions = notes
+        med.save()
+
+        med.schedules.all().delete()
+        seen_times = set()
+        for label, t_val in (('morning', morning_time), ('afternoon', afternoon_time), ('night', night_time)):
+            if t_val and t_val not in seen_times:
+                seen_times.add(t_val)
+                MedicineSchedule.objects.create(
+                    medicine=med, period_label=label, scheduled_time=t_val, reminder_enabled=True
+                )
+        messages.success(request, f'{name} updated successfully.')
+        return redirect('medicines_index')
+
+    schedule_map = {s.period_label: s.scheduled_time for s in med.schedules.all()}
+    return render(request, 'medicines/edit.html', {'med': med, 'schedule_map': schedule_map})
+
+
+@login_required
+@require_POST
+def medicines_toggle(request, med_id):
+    med = get_object_or_404(Medicine, id=med_id, user=request.user)
+    med.is_active = not med.is_active
+    med.save(update_fields=['is_active'])
+    state = 'activated' if med.is_active else 'deactivated'
+    messages.info(request, f'{med.medicine_name} {state}.')
+    return redirect('medicines_index')
+
+
+@login_required
+@require_POST
+def medicines_delete(request, med_id):
+    med = get_object_or_404(Medicine, id=med_id, user=request.user)
+    med.delete()
+    messages.info(request, 'Medicine deleted.')
+    return redirect('medicines_index')
+
+
+@login_required
+def reminders_index(request):
+    today = date.today()
+    ensure_daily_dose_records(request.user.id, today)
+    doses = DoseRecord.objects.filter(user=request.user, scheduled_date=today).select_related('medicine').order_by('scheduled_time')
+    return render(request, 'reminders/index.html', {'doses': doses, 'today': today})
+
+
+@login_required
+def reminders_due_api(request):
+    today = date.today()
+    ensure_daily_dose_records(request.user.id, today)
+    now_local = datetime.now()
+    now_hhmm = now_local.strftime('%H:%M')
+
+    pending = (
+        DoseRecord.objects.filter(
+            user=request.user,
+            scheduled_date=today,
+            status='pending',
+            scheduled_time__lte=now_hhmm,
+        )
+        .select_related('medicine')
+        .order_by('scheduled_time')
+    )
+    due_list = []
+    for d in pending:
+        if d.snoozed_until and now_local < d.snoozed_until:
+            continue
+        due_list.append({
+            'id': d.id,
+            'medicine_name': d.medicine.medicine_name,
+            'dosage': d.medicine.dosage,
+            'scheduled_time': d.scheduled_time,
+            'food_instruction': d.medicine.food_instruction,
+        })
+    return JsonResponse({'due': due_list, 'language': request.user.language})
+
+
+@login_required
+@require_POST
+def confirm_dose(request, dose_id):
+    dose = get_object_or_404(DoseRecord, id=dose_id, user=request.user)
+    if dose.status in ('taken', 'not_taken'):
+        messages.info(request, 'This dose has already been confirmed.')
+        return redirect(request.META.get('HTTP_REFERER') or 'dashboard')
+
+    action = request.POST.get('action', '').strip().lower()
+    if action not in ('taken', 'not_taken'):
+        messages.error(request, 'Invalid confirmation action.')
+        return redirect(request.META.get('HTTP_REFERER') or 'dashboard')
+
+    dose.status = action
+    dose.response_time = datetime.now()
+    dose.save(update_fields=['status', 'response_time'])
+
+    user_settings = UserSettings.objects.filter(user=request.user).first()
+    if action == 'taken':
+        if user_settings and user_settings.notify_caregiver_on_taken:
+            notify_caregivers(
+                elder_id=request.user.id,
+                medicine_id=dose.medicine_id,
+                dose_record_id=dose.id,
+                notification_type='dose_taken',
+                message=f'{request.user.name} took {dose.medicine.medicine_name} ({dose.medicine.dosage}) scheduled at {dose.scheduled_time}.',
+            )
+        messages.success(request, f'Marked {dose.medicine.medicine_name} as TAKEN.')
+    else:
+        if not user_settings or user_settings.notify_caregiver_on_not_taken:
+            notify_caregivers(
+                elder_id=request.user.id,
+                medicine_id=dose.medicine_id,
+                dose_record_id=dose.id,
+                notification_type='dose_not_taken',
+                message=f'{request.user.name} marked {dose.medicine.medicine_name} ({dose.medicine.dosage}) at {dose.scheduled_time} as NOT TAKEN.',
+            )
+        messages.warning(request, f'Marked {dose.medicine.medicine_name} as NOT TAKEN.')
+
+    return redirect(request.META.get('HTTP_REFERER') or 'dashboard')
+
+
+@login_required
+@require_POST
+def snooze_dose(request, dose_id):
+    dose = get_object_or_404(DoseRecord, id=dose_id, user=request.user)
+    if dose.status != 'pending':
+        messages.info(request, 'Only pending doses can be snoozed.')
+        return redirect(request.META.get('HTTP_REFERER') or 'reminders_index')
+    dose.snoozed_until = datetime.now() + timedelta(minutes=10)
+    dose.save(update_fields=['snoozed_until'])
+    messages.info(request, f'Snoozed {dose.medicine.medicine_name} for 10 minutes.')
+    return redirect(request.META.get('HTTP_REFERER') or 'reminders_index')
+
+
+@login_required
+def caregivers_index(request):
+    if request.user.is_elderly:
+        links = CaregiverLink.objects.filter(elderly_user=request.user).select_related('caregiver_user').order_by('-created_at')
+    else:
+        links = CaregiverLink.objects.filter(caregiver_user=request.user).select_related('elderly_user').order_by('-created_at')
+    return render(request, 'caregivers/index.html', {'links': links})
+
+
+@login_required
+@require_POST
+def caregivers_generate_code(request):
+    if not request.user.is_elderly:
+        messages.warning(request, 'Only elderly users can generate caregiver invitation codes.')
+        return redirect('caregivers_index')
+    code = secrets.token_hex(4).upper()
+    CaregiverLink.objects.create(elderly_user=request.user, invitation_code=code, status='pending_code')
+    messages.success(request, f'Invitation code generated: {code}')
+    return redirect('caregivers_index')
+
+
+@login_required
+@require_POST
+def caregivers_request_link(request):
+    if not request.user.is_caregiver:
+        messages.warning(request, 'Only caregivers can enter an invitation code.')
+        return redirect('caregivers_index')
+
+    code = request.POST.get('invitation_code', '').strip().upper()
+    if not code:
+        messages.error(request, 'Please enter an invitation code.')
+        return redirect('caregivers_index')
+
+    link = CaregiverLink.objects.filter(invitation_code=code, status='pending_code').first()
+    if not link:
+        messages.error(request, 'Invalid or already used invitation code.')
+        return redirect('caregivers_index')
+
+    existing = CaregiverLink.objects.filter(
+        elderly_user=link.elderly_user,
+        caregiver_user=request.user,
+        status__in=['pending_approval', 'approved'],
+    ).exists()
+    if existing:
+        messages.info(request, 'You already have an active or pending link with this user.')
+        return redirect('caregivers_index')
+
+    link.caregiver_user = request.user
+    link.status = 'pending_approval'
+    link.save(update_fields=['caregiver_user', 'status'])
+
+    Notification.objects.create(
+        recipient=link.elderly_user,
+        related_user=request.user,
+        notification_type='caregiver_request',
+        message=f'Caregiver {request.user.name} ({request.user.email}) requested to link with your account.',
+    )
+    messages.success(request, 'Link request sent. Waiting for the elderly user to approve.')
+    return redirect('caregivers_index')
+
+
+@login_required
+@require_POST
+def caregivers_approve(request, link_id):
+    link = get_object_or_404(CaregiverLink, id=link_id, elderly_user=request.user)
+    if link.status != 'pending_approval':
+        messages.warning(request, 'This request is not awaiting approval.')
+        return redirect('caregivers_index')
+    link.status = 'approved'
+    link.save(update_fields=['status'])
+    if link.caregiver_user:
+        Notification.objects.create(
+            recipient=link.caregiver_user,
+            related_user=request.user,
+            notification_type='caregiver_request',
+            message=f'{request.user.name} approved your caregiver link request.',
+        )
+    messages.success(request, 'Caregiver access approved.')
+    return redirect('caregivers_index')
+
+
+@login_required
+@require_POST
+def caregivers_revoke(request, link_id):
+    link = get_object_or_404(CaregiverLink, id=link_id)
+    if link.elderly_user != request.user and link.caregiver_user != request.user:
+        raise Http404('Not found')
+    link.status = 'revoked'
+    link.save(update_fields=['status'])
+    messages.info(request, 'Caregiver link removed.')
+    return redirect('caregivers_index')
+
+
+@login_required
+def notifications_view(request):
+    notifs = Notification.objects.filter(recipient=request.user).order_by('-created_at')[:100]
+    return render(request, 'caregivers/notifications.html', {'notifications': notifs})
+
+
+@login_required
+@require_POST
+def notifications_mark_read(request):
+    Notification.objects.filter(recipient=request.user, is_read=False).update(is_read=True)
+    messages.success(request, 'All notifications marked as read.')
+    return redirect('notifications')
+
+
+@login_required
+def history_index(request):
+    status_filter = request.GET.get('status', '').strip()
+    medicine_filter = request.GET.get('medicine_id', '').strip()
+    date_filter = request.GET.get('date', '').strip()
+    search_query = request.GET.get('q', '').strip()
+
+    qs = DoseRecord.objects.filter(user=request.user).select_related('medicine')
+    if status_filter:
+        qs = qs.filter(status=status_filter)
+    if medicine_filter.isdigit():
+        qs = qs.filter(medicine_id=int(medicine_filter))
+    if date_filter:
+        dt = _parse_date(date_filter)
+        if dt:
+            qs = qs.filter(scheduled_date=dt)
+    if search_query:
+        qs = qs.filter(medicine__medicine_name__icontains=search_query)
+
+    qs = qs.order_by('-scheduled_date', '-scheduled_time')
+    paginator = Paginator(qs, 20)
+    page_obj = paginator.get_page(request.GET.get('page', 1))
+    medicines = Medicine.objects.filter(user=request.user).order_by('medicine_name')
+
+    return render(request, 'history/index.html', {
+        'records': page_obj.object_list,
+        'page_obj': page_obj,
+        'medicines': medicines,
+        'status_filter': status_filter,
+        'medicine_filter': medicine_filter,
+        'date_filter': date_filter,
+        'search_query': search_query,
+    })

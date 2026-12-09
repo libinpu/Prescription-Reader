@@ -1,0 +1,41 @@
+from django.contrib import admin
+from core.models import (
+    AuditLog,
+    CaregiverLink,
+    DoctorAppointment,
+    DoseRecord,
+    Medicine,
+    MedicineSchedule,
+    Notification,
+    PatientProfile,
+    PaymentRecord,
+    Prescription,
+    Subscription,
+    SubscriptionPlan,
+    SupportTicket,
+    User,
+    UserSettings,
+    Workspace,
+    WorkspaceMembership,
+)
+
+for model in (
+    User,
+    Prescription,
+    Medicine,
+    MedicineSchedule,
+    DoseRecord,
+    CaregiverLink,
+    Notification,
+    UserSettings,
+    Workspace,
+    WorkspaceMembership,
+    PatientProfile,
+    DoctorAppointment,
+    SubscriptionPlan,
+    Subscription,
+    PaymentRecord,
+    SupportTicket,
+    AuditLog,
+):
+    admin.site.register(model)

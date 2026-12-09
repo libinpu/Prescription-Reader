@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Platform Owner Dashboard - {{ t.app_name }}{% endblock %}
+{% block content %}
+<h2 class="fw-bold mb-4"><i class="bi bi-shield-lock me-2"></i>Super Admin Business Dashboard</h2>
+<div class="row g-3 mb-4">
+    <div class="col-6 col-md-3"><div class="card-clean stat-card p-3"><div class="small text-muted">Total Users</div><div class="fs-2 fw-bold">{{ total_users }}</div></div></div>
+    <div class="col-6 col-md-3"><div class="card-clean stat-card p-3"><div class="small text-muted">Total Patients</div><div class="fs-2 fw-bold">{{ total_patients }}</div></div></div>
+    <div class="col-6 col-md-3"><div class="card-clean stat-card stat-success p-3"><div class="small text-muted">Active / Paid Subs</div><div class="fs-2 fw-bold">{{ active_subs }} / {{ paid_subs }}</div></div></div>
+    <div class="col-6 col-md-3"><div class="card-clean stat-card stat-warning p-3"><div class="small text-muted">Open Tickets</div><div class="fs-2 fw-bold">{{ open_tickets }}</div></div></div>
+</div>
+<div class="card-clean p-4">
+    <h5 class="fw-bold mb-3">Recent Support Tickets</h5>
+    {% if tickets %}
+        <ul class="list-group list-group-flush">
+            {% for tk in tickets %}<li class="list-group-item px-0">{{ tk.email }} — <strong>{{ tk.subject }}</strong> ({{ tk.get_status_display }})</li>{% endfor %}
+        </ul>
+    {% else %}
+        <p class="text-muted mb-0">No support tickets.</p>
+    {% endif %}
+</div>
+{% endblock %}

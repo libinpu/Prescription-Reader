@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}Reports &amp; Analytics - {{ t.app_name }}{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-4">
+    <h2 class="fw-bold mb-0"><i class="bi bi-bar-chart me-2"></i>30-Day Adherence Reports</h2>
+    <div class="d-flex gap-2">
+        <a href="{% url 'reports_export_csv' %}" class="btn btn-primary-teal"><i class="bi bi-download me-1"></i>Export CSV</a>
+        <a href="{% url 'export_account_data' %}" class="btn btn-outline-secondary"><i class="bi bi-filetype-json me-1"></i>Export JSON</a>
+    </div>
+</div>
+<div class="row g-3 mb-4">
+    <div class="col-6 col-md-3"><div class="card-clean stat-card p-3"><div class="small text-muted">Adherence Rate</div><div class="fs-2 fw-bold">{{ adherence_pct }}%</div></div></div>
+    <div class="col-6 col-md-3"><div class="card-clean stat-card stat-success p-3"><div class="small text-muted">Taken</div><div class="fs-2 fw-bold text-success">{{ taken }} / {{ total }}</div></div></div>
+    <div class="col-6 col-md-3"><div class="card-clean stat-card stat-danger p-3"><div class="small text-muted">Not Taken</div><div class="fs-2 fw-bold text-danger">{{ not_taken }}</div></div></div>
+    <div class="col-6 col-md-3"><div class="card-clean stat-card stat-warning p-3"><div class="small text-muted">Missed / Unack</div><div class="fs-2 fw-bold text-warning">{{ missed }}</div></div></div>
+</div>
+<div class="row g-4">
+    <div class="col-md-6">
+        <div class="card-clean p-4">
+            <h5 class="fw-bold mb-2">Low-Stock Refill Alerts</h5>
+            {% if low_stock_meds %}
+                <ul class="mb-0">{% for m in low_stock_meds %}<li>{{ m.medicine_name }} ({{ m.stock_quantity }} left)</li>{% endfor %}</ul>
+            {% else %}
+                <p class="text-muted mb-0">No low-stock medicines.</p>
+            {% endif %}
+        </div>
+    </div>
+    <div class="col-md-6">
+        <div class="card-clean p-4">
+            <h5 class="fw-bold mb-2">Expiring Within 30 Days</h5>
+            {% if expiring_meds %}
+                <ul class="mb-0">{% for m in expiring_meds %}<li>{{ m.medicine_name }} (Expires {{ m.expiry_date }})</li>{% endfor %}</ul>
+            {% else %}
+                <p class="text-muted mb-0">No medicines expiring soon.</p>
+            {% endif %}
+        </div>
+    </div>
+</div>
+{% endblock %}

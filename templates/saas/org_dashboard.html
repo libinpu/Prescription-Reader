@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Organisation Dashboard - {{ t.app_name }}{% endblock %}
+{% block content %}
+<h2 class="fw-bold mb-4"><i class="bi bi-building me-2"></i>Workspace: {{ workspace.name }}</h2>
+<div class="row g-4">
+    <div class="col-md-6">
+        <div class="card-clean p-4">
+            <h5 class="fw-bold mb-3">Workspace Members ({{ members|length }})</h5>
+            <ul class="list-group list-group-flush">
+                {% for m in members %}
+                <li class="list-group-item px-0 d-flex justify-content-between"><span>{{ m.user.name }} ({{ m.user.email }})</span><span class="badge bg-info text-dark">{{ m.get_role_display }}</span></li>
+                {% endfor %}
+            </ul>
+        </div>
+    </div>
+    <div class="col-md-6">
+        <div class="card-clean p-4">
+            <h5 class="fw-bold mb-3">Managed Patients ({{ patients|length }})</h5>
+            {% if patients %}
+                <ul class="list-group list-group-flush">
+                    {% for p in patients %}
+                    <li class="list-group-item px-0"><a href="{% url 'patients_detail' p.id %}">{{ p.full_name }}</a></li>
+                    {% endfor %}
+                </ul>
+            {% else %}
+                <p class="text-muted mb-0">No patient profiles yet.</p>
+            {% endif %}
+        </div>
+    </div>
+</div>
+{% endblock %}

@@ -17,3 +17,5 @@ instance/
 .pytest_cache/
 .coverage
 htmlcov/
+.neon
+node_modules/

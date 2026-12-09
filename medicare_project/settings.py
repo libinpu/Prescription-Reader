@@ -1,9 +1,12 @@
 import os
 from pathlib import Path
+
+import dj_database_url
 from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
+load_dotenv(BASE_DIR / '.env.local')
 load_dotenv(BASE_DIR / '.env')
 
 SECRET_KEY = os.environ.get('SECRET_KEY', '').strip()
@@ -62,7 +65,22 @@ TEMPLATES = [
 
 WSGI_APPLICATION = 'medicare_project.wsgi.application'
 
-if os.environ.get('POSTGRES_DB'):
+database_url = os.environ.get('DATABASE_URL', '').strip()
+use_postgres = os.environ.get(
+    'USE_NEON_DATABASE', 'false' if DEBUG else 'true'
+).strip().lower() in ('true', '1', 'yes')
+if use_postgres and database_url:
+    DATABASES = {
+        'default': dj_database_url.parse(
+            database_url,
+            conn_max_age=300,
+            conn_health_checks=True,
+            disable_server_side_cursors=True,
+        )
+    }
+    if DATABASES['default']['ENGINE'] == 'django.db.backends.postgresql':
+        DATABASES['default'].setdefault('OPTIONS', {}).setdefault('sslmode', 'require')
+elif use_postgres and os.environ.get('POSTGRES_DB'):
     DATABASES = {
         'default': {
             'ENGINE': 'django.db.backends.postgresql',

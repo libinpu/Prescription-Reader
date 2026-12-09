@@ -4,18 +4,18 @@
 
 Use the existing GitHub repository and the `main` branch.
 
-- Build command: `pip install -r requirements.txt`
+- Build command: `pip install -r requirements.txt && python manage.py migrate --noinput && python manage.py collectstatic --noinput`
 - Start command: `gunicorn medicare_project.wsgi:application`
 
 Set these environment variables in Render:
 
 - `SECRET_KEY`: add a long random value in the service Environment tab. For Blueprint deployments, `render.yaml` generates this value automatically.
+- `DATABASE_URL`: paste the pooled connection string for the Neon `production` branch. In Neon, open **Connect**, select the `production` branch and database, and enable **Connection pooling** before copying the URL. Keep the URL private.
 - `DEBUG`: `False`
 - `ALLOWED_HOSTS`: the Render hostname (or rely on `RENDER_EXTERNAL_HOSTNAME`, which Django also accepts).
-- `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_HOST`, and `POSTGRES_PORT`: the Render PostgreSQL connection details.
 - `TESSERACT_CMD`: `/usr/bin/tesseract` when the Tesseract executable is installed.
 
-The project defaults to SQLite when `POSTGRES_DB` is absent. Render's local filesystem is not a durable database or media store; use the configured PostgreSQL backend and persistent storage or private object storage for uploaded prescriptions.
+When `DATABASE_URL` is set and `DEBUG=False`, Django uses Neon PostgreSQL with the pooled connection settings recommended for Django. In local `DEBUG=True` mode, it defaults to SQLite even if `.env` contains Neon credentials, avoiding PostgreSQL driver issues on restricted Windows machines. Set `USE_NEON_DATABASE=True` to opt into Neon locally. The older `POSTGRES_*` variables remain supported; Render's local filesystem is not a durable media store, so use persistent storage or private object storage for uploaded prescriptions.
 
 `STATIC_ROOT` is configured as `staticfiles/`, and WhiteNoise serves collected static files from Gunicorn. Run `python manage.py collectstatic --noinput` as part of the Render build.
 
@@ -32,7 +32,7 @@ The project defaults to SQLite when `POSTGRES_DB` is absent. Render's local file
 - Nginx (reverse proxy + HTTPS via Let's Encrypt)
 
 ## 2. Environment Configuration
-Copy `.env.example` to `.env` and set `DEBUG=False`, a strong `SECRET_KEY`, `ALLOWED_HOSTS`, `POSTGRES_*`, and `RAZORPAY_WEBHOOK_SECRET`.
+Copy `.env.example` to `.env` and set `DEBUG=False`, a strong `SECRET_KEY`, `ALLOWED_HOSTS`, `DATABASE_URL` (or `POSTGRES_*`), and `RAZORPAY_WEBHOOK_SECRET`.
 
 ## 3. Database & Static Files
 ```bash

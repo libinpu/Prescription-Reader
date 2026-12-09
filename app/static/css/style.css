@@ -1,0 +1,144 @@
+:root {
+    --primary-teal: #0d5c63;
+    --primary-navy: #102a43;
+    --accent-teal: #14919b;
+    --bg-soft: #f5f7fa;
+    --surface: #ffffff;
+    --border-color: #d9e2ec;
+    --text-main: #102a43;
+    --text-muted: #486581;
+    --success-green: #198754;
+    --danger-red: #c92a2a;
+    --warning-amber: #d97706;
+}
+
+body {
+    font-family: 'Inter', 'Noto Sans Malayalam', system-ui, -apple-system, sans-serif;
+    background-color: var(--bg-soft);
+    color: var(--text-main);
+    font-size: 1.05rem;
+    line-height: 1.6;
+}
+
+.navbar-healthcare {
+    background-color: var(--primary-navy);
+    border-bottom: 3px solid var(--accent-teal);
+}
+
+.navbar-healthcare .navbar-brand {
+    font-weight: 700;
+    font-size: 1.3rem;
+    color: #ffffff;
+}
+
+.navbar-healthcare .nav-link {
+    color: #e2e8f0;
+    font-weight: 500;
+    padding: 0.6rem 0.9rem;
+    border-radius: 6px;
+}
+
+.navbar-healthcare .nav-link:hover,
+.navbar-healthcare .nav-link.active {
+    color: #ffffff;
+    background-color: rgba(255, 255, 255, 0.12);
+}
+
+.card-clean {
+    background-color: var(--surface);
+    border: 1px solid var(--border-color);
+    border-radius: 10px;
+    box-shadow: 0 2px 6px rgba(16, 42, 67, 0.05);
+}
+
+.stat-card {
+    border-left: 4px solid var(--primary-teal);
+}
+
+.stat-card.stat-success {
+    border-left-color: var(--success-green);
+}
+
+.stat-card.stat-warning {
+    border-left-color: var(--warning-amber);
+}
+
+.stat-card.stat-danger {
+    border-left-color: var(--danger-red);
+}
+
+.btn-elder-lg {
+    min-height: 52px;
+    font-size: 1.1rem;
+    font-weight: 600;
+    padding: 0.75rem 1.5rem;
+    border-radius: 8px;
+}
+
+.btn-taken {
+    background-color: var(--success-green);
+    color: #ffffff;
+    border: none;
+    min-height: 54px;
+    font-size: 1.15rem;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+}
+
+.btn-taken:hover {
+    background-color: #146c43;
+    color: #ffffff;
+}
+
+.btn-not-taken {
+    background-color: var(--danger-red);
+    color: #ffffff;
+    border: none;
+    min-height: 54px;
+    font-size: 1.15rem;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+}
+
+.btn-not-taken:hover {
+    background-color: #a61e1e;
+    color: #ffffff;
+}
+
+.btn-primary-teal {
+    background-color: var(--primary-teal);
+    border-color: var(--primary-teal);
+    color: #ffffff;
+    font-weight: 600;
+}
+
+.btn-primary-teal:hover {
+    background-color: #09454a;
+    border-color: #09454a;
+    color: #ffffff;
+}
+
+.badge-status {
+    font-size: 0.9rem;
+    padding: 0.45em 0.75em;
+    font-weight: 600;
+}
+
+.form-control,
+.form-select {
+    min-height: 46px;
+    font-size: 1.02rem;
+    border-color: #bcccdc;
+}
+
+.form-control:focus,
+.form-select:focus {
+    border-color: var(--primary-teal);
+    box-shadow: 0 0 0 0.2rem rgba(13, 92, 99, 0.2);
+}
+
+.reminder-banner {
+    background-color: #fff8e6;
+    border: 2px solid var(--warning-amber);
+    border-radius: 10px;
+}

@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% block title %}Caregiver Dashboard - {{ t('app_name') }}{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-4">
+    <div>
+        <h2 class="fw-bold mb-1">{{ t('welcome') }}, {{ current_user.name }} ({{ t('role_caregiver') }})</h2>
+        <p class="text-muted mb-0">{{ t('today_date') }}: <strong>{{ today.strftime('%B %d, %Y') }}</strong></p>
+    </div>
+    <a href="{{ url_for('caregivers.index') }}" class="btn btn-primary-teal btn-elder-lg">
+        <i class="bi bi-link-45deg me-2"></i>Link Elderly User
+    </a>
+</div>
+
+{% if elder_summaries %}
+    {% for item in elder_summaries %}
+    <div class="card-clean p-4 mb-4">
+        <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center mb-3">
+            <h4 class="fw-bold mb-0"><i class="bi bi-person-heart me-2"></i>{{ item.elder.name }}</h4>
+            <div class="d-flex gap-2 mt-2 mt-md-0">
+                <span class="badge bg-success">Taken: {{ item.taken }}</span>
+                <span class="badge bg-danger">Not Taken: {{ item.not_taken }}</span>
+                <span class="badge bg-warning text-dark">Missed/Unack: {{ item.missed }}</span>
+                <span class="badge bg-secondary">Pending: {{ item.pending }}</span>
+            </div>
+        </div>
+        {% if item.doses %}
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0">
+                    <thead>
+                        <tr>
+                            <th>{{ t('medicine_name') }}</th>
+                            <th>{{ t('dosage') }}</th>
+                            <th>{{ t('scheduled_time') }}</th>
+                            <th>{{ t('status') }}</th>
+                            <th>Response Time</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for dose in item.doses %}
+                        <tr>
+                            <td class="fw-semibold">{{ dose.medicine.medicine_name }}</td>
+                            <td>{{ dose.medicine.dosage }}</td>
+                            <td>{{ dose.scheduled_time }}</td>
+                            <td>
+                                <span class="badge {{ 'bg-success' if dose.status == 'taken' else ('bg-danger' if dose.status == 'not_taken' else 'bg-warning text-dark') }}">
+                                    {{ t('status_' + dose.status) }}
+                                </span>
+                            </td>
+                            <td>{{ dose.response_time.strftime('%H:%M') if dose.response_time else '—' }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% else %}
+            <p class="text-muted mb-0">No medicines scheduled for today.</p>
+        {% endif %}
+    </div>
+    {% endfor %}
+{% else %}
+    <div class="card-clean p-4 mb-4">
+        <p class="mb-2">You have no approved elderly user links yet.</p>
+        <a href="{{ url_for('caregivers.index') }}" class="btn btn-primary-teal">Enter Invitation Code</a>
+    </div>
+{% endif %}
+
+<div class="card-clean p-4">
+    <h5 class="fw-bold mb-3"><i class="bi bi-bell me-2"></i>Recent Notifications</h5>
+    {% if notifications %}
+        <ul class="list-group list-group-flush">
+            {% for n in notifications %}
+            <li class="list-group-item px-0 d-flex justify-content-between align-items-center">
+                <span>{{ n.message }}</span>
+                <small class="text-muted">{{ n.created_at.strftime('%Y-%m-%d %H:%M') }}</small>
+            </li>
+            {% endfor %}
+        </ul>
+    {% else %}
+        <p class="text-muted mb-0">No notifications yet.</p>
+    {% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% block title %}{{ t('nav_caregivers') }} - {{ t('app_name') }}{% endblock %}
+{% block content %}
+<h2 class="fw-bold mb-4"><i class="bi bi-people me-2"></i>{{ t('nav_caregivers') }}</h2>
+
+{% if current_user.is_elderly %}
+    <div class="card-clean p-4 mb-4">
+        <h5 class="fw-bold mb-2">Invite a Caregiver</h5>
+        <p class="text-muted">Generate a one-time invitation code and share it with your caregiver. You must approve their request before they can view your schedule.</p>
+        <form method="POST" action="{{ url_for('caregivers.generate_code') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit" class="btn btn-primary-teal btn-elder-lg">{{ t('generate_code') }}</button>
+        </form>
+    </div>
+{% else %}
+    <div class="card-clean p-4 mb-4">
+        <h5 class="fw-bold mb-2">Link with an Elderly User</h5>
+        <form method="POST" action="{{ url_for('caregivers.request_link') }}" class="row g-2 align-items-center">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <div class="col-md-6">
+                <input type="text" name="invitation_code" class="form-control" placeholder="Enter 8-character invitation code" required>
+            </div>
+            <div class="col-md-auto">
+                <button type="submit" class="btn btn-primary-teal btn-elder-lg">Request Link</button>
+            </div>
+        </form>
+    </div>
+{% endif %}
+
+<div class="card-clean p-4">
+    <h5 class="fw-bold mb-3">Caregiver Links</h5>
+    {% if links %}
+        <div class="table-responsive">
+            <table class="table align-middle">
+                <thead>
+                    <tr>
+                        <th>Code</th>
+                        <th>{{ 'Caregiver' if current_user.is_elderly else 'Elderly User' }}</th>
+                        <th>Status</th>
+                        <th>Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for link in links %}
+                    <tr>
+                        <td><code>{{ link.invitation_code }}</code></td>
+                        <td>
+                            {% if current_user.is_elderly %}
+                                {{ link.caregiver_user.name ~ ' (' ~ link.caregiver_user.email ~ ')' if link.caregiver_user else 'Waiting for caregiver' }}
+                            {% else %}
+                                {{ link.elderly_user.name }} ({{ link.elderly_user.email }})
+                            {% endif %}
+                        </td>
+                        <td><span class="badge bg-secondary">{{ link.status }}</span></td>
+                        <td class="d-flex gap-2">
+                            {% if current_user.is_elderly and link.status == 'pending_approval' %}
+                                <form method="POST" action="{{ url_for('caregivers.approve_link', link_id=link.id) }}">
+                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                    <button type="submit" class="btn btn-sm btn-success">{{ t('approve') }}</button>
+                                </form>
+                            {% endif %}
+                            {% if link.status != 'revoked' %}
+                                <form method="POST" action="{{ url_for('caregivers.revoke_link', link_id=link.id) }}">
+                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                    <button type="submit" class="btn btn-sm btn-outline-danger">{{ t('remove_access') }}</button>
+                                </form>
+                            {% endif %}
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    {% else %}
+        <p class="text-muted mb-0">No caregiver links yet.</p>
+    {% endif %}
+</div>
+{% endblock %}

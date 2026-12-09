@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% block title %}{{ t('nav_add_medicine') }} - {{ t('app_name') }}{% endblock %}
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-lg-8">
+        <div class="card-clean p-4">
+            <h2 class="fw-bold mb-3"><i class="bi bi-plus-circle me-2"></i>{{ t('nav_add_medicine') }}</h2>
+            <form method="POST">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <div class="row g-3 mb-3">
+                    <div class="col-md-6">
+                        <label class="form-label fw-semibold">{{ t('medicine_name') }} *</label>
+                        <input type="text" name="medicine_name" class="form-control" required placeholder="e.g. Metformin">
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label fw-semibold">{{ t('dosage') }} *</label>
+                        <input type="text" name="dosage" class="form-control" required placeholder="e.g. 500mg">
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label fw-semibold">Frequency *</label>
+                        <input type="text" name="frequency" class="form-control" required placeholder="e.g. Twice daily">
+                    </div>
+                </div>
+                <div class="row g-3 mb-3">
+                    <div class="col-md-4">
+                        <label class="form-label fw-semibold">Morning Time</label>
+                        <input type="time" name="morning_time" class="form-control" value="08:00">
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label fw-semibold">Afternoon Time</label>
+                        <input type="time" name="afternoon_time" class="form-control">
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label fw-semibold">Night Time</label>
+                        <input type="time" name="night_time" class="form-control">
+                    </div>
+                </div>
+                <div class="row g-3 mb-3">
+                    <div class="col-md-4">
+                        <label class="form-label fw-semibold">Food Instruction</label>
+                        <select name="food_instruction" class="form-select">
+                            <option value="after_food">{{ t('after_food') }}</option>
+                            <option value="before_food">{{ t('before_food') }}</option>
+                            <option value="with_food">{{ t('with_food') }}</option>
+                            <option value="any_time">{{ t('any_time') }}</option>
+                        </select>
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label fw-semibold">Start Date</label>
+                        <input type="date" name="start_date" class="form-control" value="{{ today }}">
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label fw-semibold">End Date (Optional)</label>
+                        <input type="date" name="end_date" class="form-control">
+                    </div>
+                </div>
+                <div class="mb-3">
+                    <label class="form-label fw-semibold">Prescription Reference (Optional)</label>
+                    <select name="prescription_id" class="form-select">
+                        <option value="">None (Manual Entry)</option>
+                        {% for rx in prescriptions %}
+                            <option value="{{ rx.id }}">{{ rx.original_filename }} ({{ rx.upload_date.strftime('%Y-%m-%d') }})</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="mb-4">
+                    <label class="form-label fw-semibold">Additional Instructions</label>
+                    <textarea name="additional_instructions" class="form-control" rows="2"></textarea>
+                </div>
+                <div class="d-flex gap-2">
+                    <button type="submit" class="btn btn-primary-teal btn-elder-lg">{{ t('save') }}</button>
+                    <a href="{{ url_for('medicines.index') }}" class="btn btn-outline-secondary btn-elder-lg">{{ t('cancel') }}</a>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+{% endblock %}

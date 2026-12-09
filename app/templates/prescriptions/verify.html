@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}Verify Medicine Details - {{ t('app_name') }}{% endblock %}
+{% block content %}
+<div class="card-clean p-4">
+    <h2 class="fw-bold mb-2"><i class="bi bi-shield-check me-2"></i>Verify Medicine Details</h2>
+    <p class="text-muted mb-4">Review and correct all extracted fields before adding them to your schedule. Fields marked in amber could not be confidently extracted.</p>
+    <form method="POST">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div id="medRows">
+            {% set rows = candidates if candidates else [{'medicine_name': '', 'dosage': '', 'frequency': '', 'morning': True, 'afternoon': False, 'night': False, 'food_instruction': 'after_food', 'uncertain_fields': ['medicine_name', 'dosage', 'frequency']}] %}
+            {% for c in rows %}
+            <div class="border rounded p-3 mb-3 bg-light">
+                <div class="row g-3">
+                    <div class="col-md-4">
+                        <label class="form-label fw-semibold">{{ t('medicine_name') }} *</label>
+                        <input type="text" name="medicine_name" class="form-control {{ 'border-warning' if 'medicine_name' in c.uncertain_fields else '' }}" value="{{ c.medicine_name }}" required>
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label fw-semibold">{{ t('dosage') }} *</label>
+                        <input type="text" name="dosage" class="form-control {{ 'border-warning' if 'dosage' in c.uncertain_fields else '' }}" value="{{ c.dosage }}" placeholder="e.g. 500mg" required>
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label fw-semibold">Frequency *</label>
+                        <input type="text" name="frequency" class="form-control {{ 'border-warning' if 'frequency' in c.uncertain_fields else '' }}" value="{{ c.frequency }}" placeholder="e.g. 1-0-1">
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label fw-semibold">Food</label>
+                        <select name="food_instruction" class="form-select">
+                            <option value="after_food" {{ 'selected' if c.food_instruction == 'after_food' else '' }}>After Food</option>
+                            <option value="before_food" {{ 'selected' if c.food_instruction == 'before_food' else '' }}>Before Food</option>
+                            <option value="with_food" {{ 'selected' if c.food_instruction == 'with_food' else '' }}>With Food</option>
+                            <option value="any_time" {{ 'selected' if c.food_instruction == 'any_time' else '' }}>Any Time</option>
+                        </select>
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label fw-semibold">Morning Time</label>
+                        <input type="time" name="morning_time" class="form-control" value="{{ '08:00' if c.morning else '' }}">
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label fw-semibold">Afternoon Time</label>
+                        <input type="time" name="afternoon_time" class="form-control" value="{{ '13:00' if c.afternoon else '' }}">
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label fw-semibold">Night Time</label>
+                        <input type="time" name="night_time" class="form-control" value="{{ '20:00' if c.night else '' }}">
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label fw-semibold">Notes</label>
+                        <input type="text" name="additional_instructions" class="form-control" placeholder="Optional">
+                    </div>
+                </div>
+            </div>
+            {% endfor %}
+        </div>
+        <div class="d-flex flex-wrap gap-2 mt-3">
+            <button type="submit" class="btn btn-primary-teal btn-elder-lg">{{ t('confirm') }}</button>
+            <a href="{{ url_for('prescriptions.view_result', rx_id=rx.id) }}" class="btn btn-outline-secondary btn-elder-lg">{{ t('cancel') }}</a>
+        </div>
+    </form>
+</div>
+{% endblock %}

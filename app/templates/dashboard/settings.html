@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}{{ t('nav_settings') }} - {{ t('app_name') }}{% endblock %}
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-md-8 col-lg-7">
+        <div class="card-clean p-4">
+            <h2 class="fw-bold mb-3"><i class="bi bi-gear me-2"></i>{{ t('nav_settings') }}</h2>
+            <form method="POST">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <div class="mb-3">
+                    <label class="form-label fw-semibold">Language / ഭാഷ</label>
+                    <select name="language" class="form-select">
+                        <option value="en" {{ 'selected' if settings.language == 'en' else '' }}>English</option>
+                        <option value="ml" {{ 'selected' if settings.language == 'ml' else '' }}>മലയാളം (Malayalam)</option>
+                    </select>
+                </div>
+                <div class="mb-3">
+                    <label class="form-label fw-semibold">Unacknowledged Grace Period (minutes)</label>
+                    <input type="number" name="reminder_grace_period" class="form-control" min="5" max="180" value="{{ settings.reminder_grace_period }}">
+                </div>
+                <div class="form-check mb-2">
+                    <input class="form-check-input" type="checkbox" name="voice_reminders_enabled" id="voiceCheck" {{ 'checked' if settings.voice_reminders_enabled else '' }}>
+                    <label class="form-check-label" for="voiceCheck">Enable Voice Reminders (Speech Synthesis)</label>
+                </div>
+                <div class="form-check mb-2">
+                    <input class="form-check-input" type="checkbox" name="browser_notifications_enabled" id="browserCheck" {{ 'checked' if settings.browser_notifications_enabled else '' }}>
+                    <label class="form-check-label" for="browserCheck">Enable Browser Notifications</label>
+                </div>
+                <div class="form-check mb-2">
+                    <input class="form-check-input" type="checkbox" name="notify_caregiver_on_taken" id="cgTaken" {{ 'checked' if settings.notify_caregiver_on_taken else '' }}>
+                    <label class="form-check-label" for="cgTaken">Notify Caregiver when dose is TAKEN</label>
+                </div>
+                <div class="form-check mb-2">
+                    <input class="form-check-input" type="checkbox" name="notify_caregiver_on_not_taken" id="cgNotTaken" {{ 'checked' if settings.notify_caregiver_on_not_taken else '' }}>
+                    <label class="form-check-label" for="cgNotTaken">Notify Caregiver when dose is NOT TAKEN</label>
+                </div>
+                <div class="form-check mb-4">
+                    <input class="form-check-input" type="checkbox" name="notify_caregiver_on_missed" id="cgMissed" {{ 'checked' if settings.notify_caregiver_on_missed else '' }}>
+                    <label class="form-check-label" for="cgMissed">Notify Caregiver when dose is Unacknowledged / Missed</label>
+                </div>
+                <button type="submit" class="btn btn-primary-teal btn-elder-lg">{{ t('save') }}</button>
+            </form>
+        </div>
+    </div>
+</div>
+{% endblock %}

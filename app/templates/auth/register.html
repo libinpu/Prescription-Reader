@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}{{ t('nav_register') }} - {{ t('app_name') }}{% endblock %}
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-md-7 col-lg-6">
+        <div class="card-clean p-4">
+            <h2 class="fw-bold mb-3"><i class="bi bi-person-plus me-2"></i>{{ t('nav_register') }}</h2>
+            <form method="POST" novalidate>
+                {{ form.hidden_tag() }}
+                <div class="mb-3">
+                    {{ form.name.label(class="form-label fw-semibold") }}
+                    {{ form.name(class="form-control", placeholder="Enter your full name") }}
+                    {% for err in form.name.errors %}<div class="text-danger small mt-1">{{ err }}</div>{% endfor %}
+                </div>
+                <div class="mb-3">
+                    {{ form.email.label(class="form-label fw-semibold") }}
+                    {{ form.email(class="form-control", placeholder="name@example.com") }}
+                    {% for err in form.email.errors %}<div class="text-danger small mt-1">{{ err }}</div>{% endfor %}
+                </div>
+                <div class="mb-3">
+                    {{ form.phone.label(class="form-label fw-semibold") }}
+                    {{ form.phone(class="form-control", placeholder="+91 9876543210") }}
+                    {% for err in form.phone.errors %}<div class="text-danger small mt-1">{{ err }}</div>{% endfor %}
+                </div>
+                <div class="row g-3 mb-3">
+                    <div class="col-md-6">
+                        {{ form.role.label(class="form-label fw-semibold") }}
+                        {{ form.role(class="form-select") }}
+                    </div>
+                    <div class="col-md-6">
+                        {{ form.language.label(class="form-label fw-semibold") }}
+                        {{ form.language(class="form-select") }}
+                    </div>
+                </div>
+                <div class="mb-3">
+                    {{ form.password.label(class="form-label fw-semibold") }}
+                    {{ form.password(class="form-control", placeholder="Minimum 6 characters") }}
+                    {% for err in form.password.errors %}<div class="text-danger small mt-1">{{ err }}</div>{% endfor %}
+                </div>
+                <div class="mb-4">
+                    {{ form.confirm_password.label(class="form-label fw-semibold") }}
+                    {{ form.confirm_password(class="form-control", placeholder="Re-enter password") }}
+                    {% for err in form.confirm_password.errors %}<div class="text-danger small mt-1">{{ err }}</div>{% endfor %}
+                </div>
+                <button type="submit" class="btn btn-primary-teal btn-elder-lg w-100">{{ t('nav_register') }}</button>
+            </form>
+            <p class="text-center mt-3 mb-0">Already have an account? <a href="{{ url_for('auth.login') }}">{{ t('nav_login') }}</a></p>
+        </div>
+    </div>
+</div>
+{% endblock %}

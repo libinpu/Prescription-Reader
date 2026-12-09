@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}{{ t('nav_profile') }} - {{ t('app_name') }}{% endblock %}
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-md-7 col-lg-6">
+        <div class="card-clean p-4">
+            <h2 class="fw-bold mb-3"><i class="bi bi-person-circle me-2"></i>{{ t('nav_profile') }}</h2>
+            <form method="POST">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <div class="mb-3">
+                    <label class="form-label fw-semibold">Full Name</label>
+                    <input type="text" name="name" class="form-control" value="{{ current_user.name }}" required>
+                </div>
+                <div class="mb-3">
+                    <label class="form-label fw-semibold">Email</label>
+                    <input type="email" class="form-control" value="{{ current_user.email }}" disabled>
+                </div>
+                <div class="mb-3">
+                    <label class="form-label fw-semibold">Phone Number</label>
+                    <input type="text" name="phone" class="form-control" value="{{ current_user.phone }}" required>
+                </div>
+                <div class="mb-4">
+                    <label class="form-label fw-semibold">Role</label>
+                    <input type="text" class="form-control" value="{{ current_user.role|title }}" disabled>
+                </div>
+                <button type="submit" class="btn btn-primary-teal btn-elder-lg">{{ t('save') }}</button>
+            </form>
+        </div>
+    </div>
+</div>
+{% endblock %}

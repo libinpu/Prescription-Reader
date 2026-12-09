@@ -5,7 +5,7 @@ services:
     buildCommand: pip install -r requirements.txt && python manage.py migrate --noinput && python manage.py collectstatic --noinput
     startCommand: gunicorn medicare_project.wsgi:application
     envVars:
-      - key: SECRET_KEY
+      - key: 80ff4aa579ea5aa188417fa2d9b8b13d
         generateValue: true
       - key: DEBUG
         value: "False"

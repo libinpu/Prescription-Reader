@@ -71,10 +71,11 @@ use_postgres = os.environ.get(
 ).strip().lower() in ('true', '1', 'yes')
 is_migrate_command = sys.argv[1:2] == ['migrate']
 unpooled_database_url = os.environ.get('DATABASE_URL_UNPOOLED', '').strip()
+pooled_database_url = os.environ.get('DATABASE_URL', '').strip()
 database_url = (
     unpooled_database_url
     if is_migrate_command and unpooled_database_url
-    else os.environ.get('DATABASE_URL', '').strip()
+    else pooled_database_url or unpooled_database_url
 )
 if use_postgres and database_url:
     database_config = dj_database_url.parse(
@@ -107,7 +108,8 @@ elif use_postgres and os.environ.get('POSTGRES_DB'):
     }
 elif use_postgres:
     raise ImproperlyConfigured(
-        'Set DATABASE_URL for PostgreSQL, or set DEBUG=True to use local SQLite.'
+        'Set DATABASE_URL or DATABASE_URL_UNPOOLED for PostgreSQL, '
+        'or set DEBUG=True to use local SQLite.'
     )
 else:
     DATABASES = {

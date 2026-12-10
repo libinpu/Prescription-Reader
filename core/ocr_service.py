@@ -10,6 +10,11 @@ import numpy as np
 import pytesseract
 from PIL import Image, ImageOps
 
+pytesseract.pytesseract.tesseract_cmd = os.getenv(
+    'TESSERACT_CMD',
+    shutil.which('tesseract') or 'tesseract',
+)
+
 
 def configure_tesseract(tesseract_cmd: Optional[str] = None) -> Tuple[bool, str]:
     """Locate Tesseract binary and configure pytesseract."""

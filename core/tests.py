@@ -979,6 +979,30 @@ class TwilioMedicineReminderTests(TestCase):
         self.assertEqual(verification.attempt_count, 2)
 
     @override_settings(TWILIO_TEST_MODE=False)
+    def test_real_verification_page_shows_sent_message_without_simulated_code(self):
+        verification = PhoneVerification.objects.create(
+            user=self.user,
+            phone_number='+919876543210',
+            expires_at=self.now.replace(tzinfo=None) + timedelta(minutes=10),
+            delivery_status='sent',
+            twilio_verification_sid='VE' + 'a' * 32,
+        )
+        with patch(
+            'core.reminder_views.request_phone_verification',
+            return_value=(verification, None),
+        ):
+            response = self.client.post(reverse('notification_preferences'), {
+                'action': 'send_verification',
+                'phone_number': '+919876543210',
+            })
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Verification code sent by SMS.')
+        self.assertNotContains(response, 'Local safe test mode is on.')
+        self.assertNotContains(response, 'Test mode only:')
+        self.assertNotContains(response, '123456')
+
+    @override_settings(TWILIO_TEST_MODE=False)
     def test_phone_verification_rate_limit_applies_across_accounts_per_number(self):
         for _ in range(3):
             PhoneVerification.objects.create(

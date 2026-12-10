@@ -223,7 +223,7 @@ TWILIO_WHATSAPP_NUMBER = os.environ.get('TWILIO_WHATSAPP_NUMBER', '').strip()
 TWILIO_WHATSAPP_CONTENT_SID = os.environ.get('TWILIO_WHATSAPP_CONTENT_SID', '').strip()
 TWILIO_VERIFY_SERVICE_SID = os.environ.get('TWILIO_VERIFY_SERVICE_SID', '').strip()
 TWILIO_TEST_MODE = os.environ.get(
-    'TWILIO_TEST_MODE', 'true' if DEBUG else 'false'
+    'TWILIO_TEST_MODE', 'false'
 ).strip().lower() in ('true', '1', 'yes')
 TWILIO_STATUS_CALLBACK_URL = os.environ.get('TWILIO_STATUS_CALLBACK_URL', '').strip()
 if not TWILIO_STATUS_CALLBACK_URL and render_hostname:

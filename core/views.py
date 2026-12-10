@@ -290,7 +290,11 @@ def prescription_upload(request):
                     str(local_image_path),
                     settings.TESSERACT_CMD,
                     crop_dir=crop_dir,
+                    ocr_engine=settings.OCR_ENGINE,
                 )
+        except MemoryError:
+            logger.critical('Prescription OCR exhausted process memory.', exc_info=True)
+            raise
         except Exception as exc:
             logger.exception('Prescription OCR pipeline failed (exception_type=%s)', type(exc).__name__)
             ocr_result = {

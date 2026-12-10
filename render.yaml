@@ -13,6 +13,8 @@ services:
         sync: false
       - key: DEBUG
         value: "False"
+      - key: OCR_ENGINE
+        value: tesseract
       - key: ALLOWED_HOSTS
         value: prescription-reader-xtma.onrender.com
       - key: CSRF_TRUSTED_ORIGINS

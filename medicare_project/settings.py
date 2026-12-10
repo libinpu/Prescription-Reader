@@ -15,6 +15,12 @@ if not SECRET_KEY:
     raise ImproperlyConfigured('Set SECRET_KEY in the environment before starting Django.')
 
 DEBUG = os.environ.get('DEBUG', 'False').strip().lower() in ('true', '1', 'yes')
+OCR_ENGINE = os.environ.get(
+    'OCR_ENGINE',
+    'hybrid' if DEBUG else 'tesseract',
+).strip().lower()
+if OCR_ENGINE not in {'hybrid', 'tesseract'}:
+    raise ImproperlyConfigured('OCR_ENGINE must be set to "hybrid" or "tesseract".')
 ALLOWED_HOSTS = [
     host.strip()
     for host in os.environ.get('ALLOWED_HOSTS', '127.0.0.1,localhost').split(',')

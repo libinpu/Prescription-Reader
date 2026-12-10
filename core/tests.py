@@ -10,7 +10,7 @@ from django.urls import reverse
 from PIL import Image, ImageDraw, ImageFont
 
 from core.models import CaregiverLink, DoseRecord, Medicine, Prescription, User
-from core.ocr_service import check_tesseract_status, parse_prescription_text
+from core.ocr_service import check_tesseract_status, extract_text_from_image, parse_prescription_text
 from core.scheduler import ensure_daily_dose_records
 
 
@@ -125,6 +125,26 @@ class MediCareDjangoTests(TestCase):
         self.assertTrue(response.cookies['sessionid']['secure'])
         self.assertEqual(response.cookies['sessionid']['samesite'], 'Lax')
 
+    def test_hybrid_ocr_mode_keeps_rapidocr_fallback(self):
+        handwriting_result = {
+            'available': True,
+            'provider': 'RapidOCR (ONNXRuntime)',
+            'text': 'Tab. Metformin 500 mg 1-0-1',
+            'lines': [],
+            'error': None,
+        }
+        with patch('core.ocr_service.run_handwriting_ocr', return_value=handwriting_result) as rapidocr:
+            with patch(
+                'core.ocr_service.check_tesseract_status',
+                return_value={'available': False, 'error': 'Tesseract unavailable'},
+            ):
+                result = extract_text_from_image('unused.png', ocr_engine='hybrid')
+
+        rapidocr.assert_called_once_with('unused.png')
+        self.assertTrue(result['success'])
+        self.assertIn('Metformin', result['text'])
+        self.assertEqual(result['providers'], ['RapidOCR (ONNXRuntime)'])
+
     @override_settings(STORAGES={
         'default': {'BACKEND': 'django.core.files.storage.InMemoryStorage'},
         'staticfiles': {'BACKEND': 'whitenoise.storage.CompressedManifestStaticFilesStorage'},
@@ -210,10 +230,13 @@ class MediCareDjangoTests(TestCase):
         self.assertContains(response, 'We could not process this prescription image')
         self.assertNotContains(response, 'test pipeline failure')
 
-    @override_settings(STORAGES={
-        'default': {'BACKEND': 'django.core.files.storage.InMemoryStorage'},
-        'staticfiles': {'BACKEND': 'whitenoise.storage.CompressedManifestStaticFilesStorage'},
-    })
+    @override_settings(
+        OCR_ENGINE='tesseract',
+        STORAGES={
+            'default': {'BACKEND': 'django.core.files.storage.InMemoryStorage'},
+            'staticfiles': {'BACKEND': 'whitenoise.storage.CompressedManifestStaticFilesStorage'},
+        },
+    )
     def test_upload_ocr_extracts_and_displays_medicine(self):
         if not check_tesseract_status(settings.TESSERACT_CMD)['available']:
             self.skipTest('Tesseract is not installed.')
@@ -231,11 +254,13 @@ class MediCareDjangoTests(TestCase):
         image.save(image_bytes, format='PNG')
         uploaded = SimpleUploadedFile('metformin.png', image_bytes.getvalue(), content_type='image/png')
 
-        response = self.client.post(
-            reverse('prescription_upload'),
-            {'prescription_image': uploaded},
-            follow=True,
-        )
+        with patch('core.ocr_service.run_handwriting_ocr') as rapidocr:
+            response = self.client.post(
+                reverse('prescription_upload'),
+                {'prescription_image': uploaded},
+                follow=True,
+            )
+        rapidocr.assert_not_called()
 
         prescription = Prescription.objects.get()
         self.assertEqual(prescription.processing_status, 'processed')

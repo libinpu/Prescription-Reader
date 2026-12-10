@@ -1,3 +1,4 @@
+import gc
 import logging
 import os
 import re
@@ -73,8 +74,8 @@ def check_tesseract_status(tesseract_cmd: Optional[str] = None) -> Dict:
     try:
         version = str(pytesseract.get_tesseract_version())
         langs = pytesseract.get_languages(config='')
-        test_img = Image.new('RGB', (120, 40), color='white')
-        pytesseract.image_to_string(test_img, config='--oem 3 --psm 6', timeout=5)
+        with Image.new('RGB', (120, 40), color='white') as test_img:
+            pytesseract.image_to_string(test_img, config='--oem 3 --psm 6', timeout=5)
         return {
             'available': True,
             'path': info,
@@ -103,6 +104,8 @@ def check_handwriting_engine_status() -> Dict:
             'provider': 'RapidOCR (ONNXRuntime)',
             'error': None,
         }
+    except MemoryError:
+        raise
     except Exception as exc:
         return {
             'available': False,
@@ -129,17 +132,24 @@ def _deskew(gray: np.ndarray) -> np.ndarray:
     return cv2.warpAffine(gray, matrix, (w, h), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
 
 
-def preprocess_image_variants(image_path: str) -> Tuple[List[Tuple[str, np.ndarray]], Optional[str]]:
+def preprocess_image_variants(
+    image_path: str,
+    lightweight: bool = False,
+) -> Tuple[List[Tuple[str, np.ndarray]], Optional[str]]:
     """
     Load image, fix EXIF orientation, validate resolution, and generate
-    multiple OCR-ready variants (CLAHE, adaptive threshold, Otsu, sharpened, bilateral).
+    OCR-ready variants while bounding intermediate image sizes.
     """
+    max_dimension = 1800 if lightweight else MAX_OCR_IMAGE_DIMENSION
+    if lightweight:
+        cv2.setNumThreads(1)
+
     try:
         with Image.open(image_path) as pil_img:
             if pil_img.width * pil_img.height > MAX_OCR_IMAGE_PIXELS:
                 return [], 'Image resolution is too large to process. Please upload an image with fewer pixels.'
             pil_img = ImageOps.exif_transpose(pil_img)
-            pil_img.thumbnail((MAX_OCR_IMAGE_DIMENSION, MAX_OCR_IMAGE_DIMENSION), Image.Resampling.LANCZOS)
+            pil_img.thumbnail((max_dimension, max_dimension), Image.Resampling.LANCZOS)
             pil_img = pil_img.convert('RGB')
             img = cv2.cvtColor(np.array(pil_img), cv2.COLOR_RGB2BGR)
     except (OSError, ValueError):
@@ -154,33 +164,38 @@ def preprocess_image_variants(image_path: str) -> Tuple[List[Tuple[str, np.ndarr
     if width < 50 or height < 50:
         return [], 'Image resolution is too small to read. Please upload a clearer photo.'
 
-    if max(width, height) > MAX_OCR_IMAGE_DIMENSION:
-        scale = MAX_OCR_IMAGE_DIMENSION / max(width, height)
+    if max(width, height) > max_dimension:
+        scale = max_dimension / max(width, height)
         img = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
         height, width = img.shape[:2]
 
     if width < 1000:
-        scale = min(1000.0 / width, MAX_OCR_IMAGE_DIMENSION / max(width, height))
+        scale = min(1000.0 / width, max_dimension / max(width, height))
         if scale > 1:
             img = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
 
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-    lap_var = cv2.Laplacian(gray, cv2.CV_64F).var()
+    lap_var = cv2.Laplacian(gray, cv2.CV_32F).var()
     blur_warning = None
     if lap_var < 25.0:
         blur_warning = 'The uploaded image appears blurry. Please verify all extracted text carefully.'
 
     gray = _deskew(gray)
-    denoised = cv2.fastNlMeansDenoising(gray, None, h=10, templateWindowSize=7, searchWindowSize=21)
-
     clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
-    contrast = clahe.apply(denoised)
+    if lightweight:
+        contrast = clahe.apply(gray)
+        adaptive = cv2.adaptiveThreshold(
+            contrast, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 31, 10
+        )
+        _, otsu = cv2.threshold(contrast, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+        return [('adaptive', adaptive), ('otsu', otsu)], blur_warning
 
+    denoised = cv2.fastNlMeansDenoising(gray, None, h=10, templateWindowSize=7, searchWindowSize=21)
+    contrast = clahe.apply(denoised)
     adaptive = cv2.adaptiveThreshold(
         contrast, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 31, 10
     )
     _, otsu = cv2.threshold(contrast, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-
     kernel = np.array([[0, -1, 0], [-1, 5, -1], [0, -1, 0]])
     sharpened = cv2.filter2D(contrast, -1, kernel)
     bilateral = cv2.bilateralFilter(contrast, 9, 75, 75)
@@ -259,6 +274,8 @@ def run_handwriting_ocr(image_path: str) -> Dict:
             'lines': lines,
             'error': None,
         }
+    except MemoryError:
+        raise
     except Exception as exc:
         logger.exception('RapidOCR failed (exception_type=%s)', type(exc).__name__)
         return {
@@ -297,14 +314,38 @@ def crop_line_from_box(
     return filename
 
 
-def extract_text_from_image(image_path: str, tesseract_cmd: Optional[str] = None, crop_dir: Optional[str] = None) -> Dict:
+def extract_text_from_image(
+    image_path: str,
+    tesseract_cmd: Optional[str] = None,
+    crop_dir: Optional[str] = None,
+    ocr_engine: Optional[str] = None,
+) -> Dict:
     """
-    Provider-based OCR pipeline:
-    1. Runs Tesseract OCR across multiple OpenCV preprocessed variants.
-    2. Runs local Neural Handwriting OCR (RapidOCR) if available.
-    3. Combines and preserves both outputs without fabricating medicine names.
+    Run Tesseract only in low-memory mode, or combine it with local RapidOCR in hybrid mode.
     """
-    hw_res = run_handwriting_ocr(image_path)
+    engine = (ocr_engine or 'hybrid').strip().lower()
+    if engine not in {'hybrid', 'tesseract'}:
+        return {
+            'success': False,
+            'text': '',
+            'tesseract_text': '',
+            'handwriting_text': '',
+            'error': 'Invalid OCR engine configuration. Choose "tesseract" or "hybrid".',
+            'warning': None,
+            'tesseract_missing': False,
+            'quality_indicator': 'unavailable',
+            'psm_used': None,
+            'providers': [],
+            'line_crops': [],
+        }
+
+    hw_res = run_handwriting_ocr(image_path) if engine == 'hybrid' else {
+        'available': False,
+        'provider': None,
+        'text': '',
+        'lines': [],
+        'error': None,
+    }
 
     status = check_tesseract_status(tesseract_cmd)
     if not status['available'] and not hw_res['available']:
@@ -329,7 +370,10 @@ def extract_text_from_image(image_path: str, tesseract_cmd: Optional[str] = None
     line_confidences = {}
 
     if status['available']:
-        variants, warning = preprocess_image_variants(image_path)
+        variants, warning = preprocess_image_variants(
+            image_path,
+            lightweight=engine == 'tesseract',
+        )
         if not variants and not hw_res['available']:
             return {
                 'success': False,
@@ -346,15 +390,19 @@ def extract_text_from_image(image_path: str, tesseract_cmd: Optional[str] = None
             }
 
         tesseract_errors = []
+        variant_image = None
+        pil_img = None
         try:
-            for name, img_var in variants:
-                pil_img = Image.fromarray(img_var)
+            for name, variant_image in variants:
                 try:
-                    text = pytesseract.image_to_string(
-                        pil_img,
-                        config='--oem 3 --psm 6',
-                        timeout=20,
-                    ).strip()
+                    with Image.fromarray(variant_image) as pil_img:
+                        text = pytesseract.image_to_string(
+                            pil_img,
+                            config='--oem 3 --psm 6',
+                            timeout=20,
+                        ).strip()
+                except MemoryError:
+                    raise
                 except Exception as exc:
                     tesseract_errors.append(type(exc).__name__)
                     logger.exception(
@@ -371,8 +419,12 @@ def extract_text_from_image(image_path: str, tesseract_cmd: Optional[str] = None
                     best_score = score
                     tesseract_text = text
                     best_variant = name
+                if engine == 'tesseract' and alnum_count >= 8:
+                    break
+        except MemoryError:
+            raise
         except Exception as exc:
-            logger.exception('Image preprocessing failed (exception_type=%s)', type(exc).__name__)
+            logger.exception('Tesseract image processing failed (exception_type=%s)', type(exc).__name__)
             return {
                 'success': False,
                 'text': '',
@@ -386,6 +438,11 @@ def extract_text_from_image(image_path: str, tesseract_cmd: Optional[str] = None
                 'providers': [],
                 'line_crops': [],
             }
+        finally:
+            variant_image = None
+            pil_img = None
+            variants.clear()
+            gc.collect()
 
         if not tesseract_text and tesseract_errors and not hw_res['text']:
             return {

@@ -53,6 +53,10 @@ def _safe_twilio_error(error):
         message = 'This Twilio trial account can message only verified recipient numbers.'
     elif str(code) == '21610':
         message = 'The recipient opted out of SMS reminders.'
+    elif str(code) == '21211':
+        message = 'Twilio rejected the recipient number as invalid.'
+    elif str(code) == '21614':
+        message = 'The recipient number is not a valid SMS-capable number.'
     elif str(code) == '63016':
         message = 'WhatsApp requires an approved template for this notification.'
     elif str(code) == '63007':
@@ -79,8 +83,11 @@ def _safe_twilio_error(error):
 def send_message(channel, phone_number, body, content_variables=None):
     account_sid = settings.TWILIO_ACCOUNT_SID
     auth_token = settings.TWILIO_AUTH_TOKEN
-    sender = _sender(channel)
-    if not account_sid or not auth_token or not sender:
+    messaging_service_sid = (
+        settings.TWILIO_MESSAGING_SERVICE_SID if channel == 'sms' else ''
+    )
+    sender = '' if messaging_service_sid else _sender(channel)
+    if not account_sid or not auth_token or (not messaging_service_sid and not sender):
         raise TwilioDeliveryError(
             'Twilio credentials or sender number are not configured.',
             code='configuration',
@@ -88,9 +95,12 @@ def send_message(channel, phone_number, body, content_variables=None):
 
     kwargs = {
         'body': body,
-        'from_': _address(channel, sender),
         'to': _address(channel, phone_number),
     }
+    if messaging_service_sid:
+        kwargs['messaging_service_sid'] = messaging_service_sid
+    else:
+        kwargs['from_'] = _address(channel, sender)
     if channel == 'whatsapp' and settings.TWILIO_WHATSAPP_CONTENT_SID:
         kwargs['content_sid'] = settings.TWILIO_WHATSAPP_CONTENT_SID
         kwargs['content_variables'] = json.dumps(content_variables or {}, ensure_ascii=False)

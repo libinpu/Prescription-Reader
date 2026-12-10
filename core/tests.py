@@ -1139,6 +1139,7 @@ class TwilioMedicineReminderTests(TestCase):
     @override_settings(
         TWILIO_ACCOUNT_SID='AC' + 'a' * 32,
         TWILIO_AUTH_TOKEN='auth-token-for-test',
+        TWILIO_MESSAGING_SERVICE_SID='',
         TWILIO_VERIFY_SERVICE_SID='VA' + 'b' * 32,
         TWILIO_PHONE_NUMBER='+15551234567',
         TWILIO_WHATSAPP_NUMBER='whatsapp:+15557654321',
@@ -1172,6 +1173,7 @@ class TwilioMedicineReminderTests(TestCase):
         self.assertEqual(checked.status, 'approved')
         calls = client_class.return_value.messages.create.call_args_list
         self.assertEqual(calls[0].kwargs['from_'], '+15551234567')
+        self.assertNotIn('messaging_service_sid', calls[0].kwargs)
         self.assertEqual(calls[0].kwargs['to'], '+919876543210')
         self.assertEqual(calls[0].kwargs['body'], 'Reminder body')
         self.assertEqual(calls[1].kwargs['from_'], 'whatsapp:+15557654321')
@@ -1185,6 +1187,50 @@ class TwilioMedicineReminderTests(TestCase):
             verify_service.verification_checks.create.call_args.kwargs,
             {'to': '+919876543210', 'code': '123456'},
         )
+
+    @override_settings(
+        TWILIO_ACCOUNT_SID='AC' + 'a' * 32,
+        TWILIO_AUTH_TOKEN='auth-token-for-test',
+        TWILIO_MESSAGING_SERVICE_SID='MG' + 'b' * 32,
+        TWILIO_PHONE_NUMBER='',
+    )
+    def test_sms_uses_messaging_service_without_from_sender(self):
+        class FakeMessage:
+            sid = 'SM' + 'c' * 32
+            status = 'queued'
+
+        with patch('twilio.rest.Client') as client_class:
+            client_class.return_value.messages.create.return_value = FakeMessage()
+            message = send_message('sms', '+919876543210', 'Medicine reminder')
+
+        self.assertEqual(message.sid, FakeMessage.sid)
+        kwargs = client_class.return_value.messages.create.call_args.kwargs
+        self.assertEqual(kwargs['messaging_service_sid'], 'MG' + 'b' * 32)
+        self.assertEqual(kwargs['to'], '+919876543210')
+        self.assertNotIn('from_', kwargs)
+
+    @override_settings(
+        TWILIO_ACCOUNT_SID='AC' + 'a' * 32,
+        TWILIO_AUTH_TOKEN='auth-token-for-test',
+        TWILIO_MESSAGING_SERVICE_SID='MG' + 'b' * 32,
+        TWILIO_PHONE_NUMBER='',
+    )
+    def test_invalid_recipient_and_twilio_rate_limit_are_reported_safely(self):
+        from twilio.base.exceptions import TwilioRestException
+
+        errors = (
+            (TwilioRestException(400, '/Messages', 'Invalid recipient', 21211), '21211', False),
+            (TwilioRestException(429, '/Messages', 'Rate limited', 20429), '20429', True),
+        )
+        for error, expected_code, retryable in errors:
+            with self.subTest(error_code=expected_code):
+                with patch('twilio.rest.Client') as client_class:
+                    client_class.return_value.messages.create.side_effect = error
+                    with self.assertRaises(TwilioDeliveryError) as raised:
+                        send_message('sms', 'not-a-valid-number', 'Medicine reminder')
+                self.assertEqual(raised.exception.code, expected_code)
+                self.assertEqual(raised.exception.retryable, retryable)
+                self.assertNotIn('not-a-valid-number', str(raised.exception))
 
     def test_signed_twilio_status_callback_updates_delivery_and_rejects_bad_signatures(self):
         reminder = self._create_reminder()

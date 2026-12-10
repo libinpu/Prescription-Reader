@@ -1,9 +1,9 @@
 services:
   - type: web
     name: prescription-reader
-    runtime: python
-    buildCommand: pip install -r requirements.txt && python manage.py migrate --noinput && python manage.py collectstatic --noinput
-    startCommand: gunicorn medicare_project.wsgi:application
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
     envVars:
       - key: SECRET_KEY
         generateValue: true
@@ -25,5 +25,7 @@ services:
         sync: false
       - key: AWS_REGION
         value: us-east-2
+      - key: TESSERACT_CMD
+        value: /usr/bin/tesseract
       - key: SECURE_SSL_REDIRECT
         value: "True"

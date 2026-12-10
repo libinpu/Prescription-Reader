@@ -1,0 +1,14 @@
+.git
+.venv
+venv
+node_modules
+__pycache__
+*.py[cod]
+.pytest_cache
+.env
+.env.*
+.neon
+*.sqlite3
+media
+uploads
+staticfiles

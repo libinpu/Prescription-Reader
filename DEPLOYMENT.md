@@ -2,10 +2,9 @@
 
 ## Render Deployment
 
-Use the existing GitHub repository and the `main` branch.
+Use the existing GitHub repository and the `main` branch. Configure the Render Web Service to use the Docker runtime, with `Dockerfile` and the repository root as the Docker context. The Dockerfile installs Tesseract, runs migrations and `collectstatic`, then starts Gunicorn; do not set separate Render build or start commands.
 
-- Build command: `pip install -r requirements.txt && python manage.py migrate --noinput && python manage.py collectstatic --noinput`
-- Start command: `gunicorn medicare_project.wsgi:application`
+The Blueprint in `render.yaml` declares the Docker runtime and root `Dockerfile`.
 
 Set these environment variables in Render:
 
@@ -19,7 +18,7 @@ Set these environment variables in Render:
 - `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`: Neon Object Storage credentials. Add them through Render's Environment settings; never commit them.
 - `AWS_REGION`: `us-east-2` for the current Neon project.
 - `ALLOWED_HOSTS`: the Render hostname (or rely on `RENDER_EXTERNAL_HOSTNAME`, which Django also accepts).
-- `TESSERACT_CMD`: `/usr/bin/tesseract` when the Tesseract executable is installed.
+- `TESSERACT_CMD`: `/usr/bin/tesseract` (also set by the Dockerfile).
 
 When both URLs are configured and `DEBUG=False`, Django uses the pooled `DATABASE_URL` for app traffic. If only `DATABASE_URL_UNPOOLED` is configured, it is used as a fallback; configuring both is recommended. `manage.py migrate` selects `DATABASE_URL_UNPOOLED` and fails clearly if only a pooled URL is configured. Production startup fails clearly if neither URL is configured rather than silently using ephemeral SQLite. In local `DEBUG=True` mode, Django defaults to SQLite even if `.env` contains Neon credentials, avoiding PostgreSQL driver issues on restricted Windows machines. Set `USE_NEON_DATABASE=True` to opt into Neon locally. The older `POSTGRES_*` variables remain supported; Render's local filesystem is not a durable media store, so use persistent storage or private object storage for uploaded prescriptions.
 
@@ -27,9 +26,9 @@ When both URLs are configured and `DEBUG=False`, Django uses the pooled `DATABAS
 
 The Neon bucket is declared as private in `neon.ts`. After rotating any storage credentials exposed in chat, run `neon deploy` from the linked project to provision the bucket, then set the replacement S3 credentials in Render. Prescription images are uploaded to object storage; OCR reads a temporary local copy, and image viewing/deletion remains behind the authenticated Django routes.
 
-## OCR on Render
+## OCR on Windows
 
-`pytesseract` is a Python wrapper and does not install the Tesseract executable. The app also uses RapidOCR, but Tesseract is an active OCR provider and fallback. Render's native Python runtime does not include Tesseract; use a Docker-based Render service with `tesseract-ocr` and `tesseract-ocr-eng` installed, and set `TESSERACT_CMD=/usr/bin/tesseract`, to enable the full OCR pipeline. The native service can use RapidOCR when that engine is available, but Tesseract-specific OCR will be unavailable.
+Install Tesseract OCR for Windows. The `.env.example` uses the common UB-Mannheim install path; override `TESSERACT_CMD` if installed elsewhere. If unset, the app checks `PATH` and common Windows install paths.
 
 ## Other Production Deployments
 

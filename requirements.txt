@@ -17,3 +17,4 @@ gunicorn
 whitenoise==6.11.0
 dj-database-url>=2.2,<4
 django-storages[s3]>=1.14,<2
+twilio>=9,<10

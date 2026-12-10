@@ -25,6 +25,11 @@
                 </div>
                 <button type="submit" class="btn btn-primary-teal btn-elder-lg">{{ t.save }}</button>
             </form>
+            <hr>
+            <div class="d-flex flex-column flex-sm-row justify-content-between align-items-sm-center gap-2">
+                <p class="text-muted mb-0">Reminder messages use a separately verified mobile number.</p>
+                <a href="{% url 'notification_preferences' %}" class="btn btn-outline-primary">Manage notification settings</a>
+            </div>
         </div>
     </div>
 </div>

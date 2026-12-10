@@ -43,6 +43,82 @@
     </div>
 </div>
 
+<div class="card-clean p-3 p-md-4 mb-4">
+    <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3">
+        <div>
+            <h5 class="fw-bold mb-1"><i class="bi bi-phone me-2"></i>Medicine reminder notifications</h5>
+            {% if notification_preferences.phone_verified_at %}
+                <p class="text-muted mb-0">
+                    Verified number: {{ notification_preferences.phone_number }} ·
+                    SMS {% if notification_preferences.sms_enabled %}on{% else %}off{% endif %} ·
+                    WhatsApp {% if notification_preferences.whatsapp_enabled %}on{% else %}off{% endif %}
+                </p>
+            {% else %}
+                <p class="text-warning mb-0">No verified mobile number. Verify your number to receive SMS or WhatsApp reminders.</p>
+            {% endif %}
+        </div>
+        <a href="{% url 'notification_preferences' %}" class="btn btn-outline-primary">Notification settings</a>
+    </div>
+</div>
+
+<div class="card-clean p-4 mb-4">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+        <div>
+            <h4 class="fw-bold mb-1"><i class="bi bi-box-seam me-2"></i>Medicine Stock</h4>
+            <p class="text-muted mb-0">Stock alerts are refreshed when you open this dashboard.</p>
+        </div>
+        <a href="{% url 'inventory_index' %}" class="btn btn-outline-primary">Manage inventory</a>
+    </div>
+    <div class="row g-3 mb-3">
+        <div class="col-6 col-lg-3">
+            <div class="border rounded p-3 h-100">
+                <div class="small text-muted">Inventory medicines</div>
+                <div class="fs-4 fw-bold">{{ inventory_total_medicines }}</div>
+            </div>
+        </div>
+        <div class="col-6 col-lg-3">
+            <div class="border rounded p-3 h-100">
+                <div class="small text-muted">Available batches</div>
+                <div class="fs-4 fw-bold">{{ inventory_available_batches }}</div>
+                <div class="small text-muted">
+                    {% for stock in inventory_stock_by_unit %}
+                        {{ stock.quantity|floatformat:-3 }} {{ stock.label }}{% if not forloop.last %} · {% endif %}
+                    {% empty %}No usable stock{% endfor %}
+                </div>
+            </div>
+        </div>
+        <div class="col-6 col-lg-3">
+            <div class="border rounded p-3 h-100">
+                <div class="small text-muted">Low-stock batches</div>
+                <div class="fs-4 fw-bold text-warning">{{ inventory_low_stock_count }}</div>
+            </div>
+        </div>
+        <div class="col-6 col-lg-3">
+            <div class="border rounded p-3 h-100">
+                <div class="small text-muted">Expiring soon / expired</div>
+                <div class="fs-4 fw-bold">
+                    <span class="text-warning">{{ inventory_expiring_soon_count }}</span>
+                    <span class="text-muted">/</span>
+                    <span class="text-danger">{{ inventory_expired_count }}</span>
+                </div>
+            </div>
+        </div>
+    </div>
+    {% if inventory_alerts %}
+        <h6 class="fw-bold">Stock notifications</h6>
+        <div class="d-grid gap-2">
+            {% for alert in inventory_alerts %}
+                <a class="alert {% if alert.alert_type == 'expired' %}alert-danger{% else %}alert-warning{% endif %} py-2 mb-0 text-decoration-none"
+                   href="{% url 'inventory_index' %}?status={% if alert.alert_type == 'low_stock' %}low_stock{% elif alert.alert_type == 'expired' %}expired{% elif alert.alert_type == 'expiring_7' %}expiring_7{% else %}expiring_30{% endif %}">
+                    <i class="bi bi-exclamation-circle me-1"></i>{{ alert.message }}
+                </a>
+            {% endfor %}
+        </div>
+    {% else %}
+        <p class="text-muted mb-0">No active stock or expiry alerts.</p>
+    {% endif %}
+</div>
+
 <div class="row g-4">
     <div class="col-lg-8">
         <div class="card-clean p-4">

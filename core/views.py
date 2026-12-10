@@ -23,15 +23,10 @@ from core.models import (
     Medicine,
     MedicineSchedule,
     Notification,
+    NotificationPreferences,
     Prescription,
     User,
     UserSettings,
-)
-from core.ocr_service import (
-    MAX_OCR_IMAGE_PIXELS,
-    check_tesseract_status,
-    extract_text_from_image,
-    parse_prescription_text,
 )
 from core.scheduler import ensure_daily_dose_records, notify_caregivers
 
@@ -143,7 +138,9 @@ def dashboard(request):
         .order_by('-response_time')[:8]
     )
 
-    return render(request, 'dashboard/elderly.html', {
+    from core.inventory_services import inventory_summary, refresh_inventory_alerts
+
+    dashboard_context = {
         'today': today,
         'total_medicines': active_medicines.count(),
         'total_doses': total_doses,
@@ -153,7 +150,13 @@ def dashboard(request):
         'next_dose': next_dose,
         'today_doses': today_doses,
         'recent_activity': recent_activity,
-    })
+        'inventory_alerts': refresh_inventory_alerts(request.user, today),
+        'notification_preferences': NotificationPreferences.objects.filter(
+            user=request.user
+        ).first(),
+    }
+    dashboard_context.update(inventory_summary(request.user, today))
+    return render(request, 'dashboard/elderly.html', dashboard_context)
 
 
 @login_required
@@ -183,11 +186,19 @@ def caregiver_dashboard(request):
         })
 
     notifications = Notification.objects.filter(recipient=request.user).order_by('-created_at')[:20]
-    return render(request, 'dashboard/caregiver.html', {
+    from core.inventory_services import inventory_summary, refresh_inventory_alerts
+
+    dashboard_context = {
         'today': today,
         'elder_summaries': elder_summaries,
         'notifications': notifications,
-    })
+        'inventory_alerts': refresh_inventory_alerts(request.user, today),
+        'notification_preferences': NotificationPreferences.objects.filter(
+            user=request.user
+        ).first(),
+    }
+    dashboard_context.update(inventory_summary(request.user, today))
+    return render(request, 'dashboard/caregiver.html', dashboard_context)
 
 
 @login_required
@@ -242,6 +253,12 @@ def prescriptions_index(request):
 
 @login_required
 def prescription_upload(request):
+    from core.ocr_service import (
+        MAX_OCR_IMAGE_PIXELS,
+        check_tesseract_status,
+        extract_text_from_image,
+    )
+
     if request.method == 'POST':
         uploaded = request.FILES.get('prescription_image')
         if not uploaded:
@@ -329,6 +346,8 @@ def prescription_upload(request):
 
 @login_required
 def prescription_result(request, rx_id):
+    from core.ocr_service import parse_prescription_text
+
     rx = get_object_or_404(Prescription, id=rx_id, user=request.user)
     candidates = parse_prescription_text(rx.extracted_text or '')
     ocr_meta = request.session.get(f'rx_meta_{rx.id}', {})
@@ -337,6 +356,8 @@ def prescription_result(request, rx_id):
 
 @login_required
 def prescription_verify(request, rx_id):
+    from core.ocr_service import parse_prescription_text
+
     rx = get_object_or_404(Prescription, id=rx_id, user=request.user)
     if request.method == 'POST':
         names = request.POST.getlist('medicine_name')

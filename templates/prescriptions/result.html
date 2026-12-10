@@ -59,6 +59,12 @@
                             <div>
                                 <strong>{{ c.medicine_name|default:"Unknown Name" }}</strong> — {{ c.dosage|default:"Unknown Dosage" }} ({{ c.frequency|default:"Unspecified" }})
                             </div>
+                            {% if c.medicine_name %}
+                                <a class="btn btn-sm btn-outline-success"
+                                   href="{% url 'inventory_add' %}?medicine_name={{ c.medicine_name|urlencode }}&amp;prescription_id={{ rx.id }}">
+                                    <i class="bi bi-box-seam me-1"></i>Confirm and add to stock
+                                </a>
+                            {% endif %}
                             {% if c.verification_status %}
                                 <span class="badge {% if c.verification_status == 'READY FOR REVIEW' %}bg-info text-dark{% else %}bg-warning text-dark{% endif %}">{{ c.verification_status }}</span>
                             {% endif %}

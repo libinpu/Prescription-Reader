@@ -1,0 +1,127 @@
+{% extends "base.html" %}
+{% block title %}Automatic Medicine Reminders - {{ t.app_name }}{% endblock %}
+{% block content %}
+<div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3 mb-4">
+    <div>
+        <h2 class="fw-bold mb-1"><i class="bi bi-chat-dots me-2"></i>Automatic Medicine Reminders</h2>
+        <p class="text-muted mb-0">SMS and WhatsApp reminders use Asia/Kolkata time. Delivery timing depends on the configured scheduler.</p>
+    </div>
+    <div class="d-flex gap-2">
+        <a class="btn btn-outline-primary" href="{% url 'notification_preferences' %}"><i class="bi bi-phone me-1"></i>Phone &amp; consent</a>
+        <a class="btn btn-primary-teal" href="{% url 'medicine_reminder_add' %}"><i class="bi bi-plus-lg me-1"></i>Add reminder</a>
+    </div>
+</div>
+
+{% if test_mode %}
+<div class="alert alert-warning">
+    <strong>Local test mode:</strong> no Twilio messages are sent. Reminder attempts are labeled simulated.
+</div>
+{% endif %}
+
+<div class="card-clean p-3 p-md-4 mb-4">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+        <div>
+            <h4 class="fw-bold mb-1">Today · {{ today|date:"F j, Y" }}</h4>
+            <div class="small text-muted">Timezone: Asia/Kolkata</div>
+        </div>
+        {% if notification_preferences.phone_verified_at %}
+            <span class="badge text-bg-success">Verified: {{ notification_preferences.phone_number }}</span>
+        {% else %}
+            <a class="badge text-bg-warning text-decoration-none" href="{% url 'notification_preferences' %}">Verify a phone to enable sending</a>
+        {% endif %}
+    </div>
+    {% if todays_reminders %}
+        <div class="d-grid gap-2">
+        {% for reminder in todays_reminders %}
+            <div class="border rounded p-3 d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2">
+                <div>
+                    <div class="fw-semibold">{{ reminder.medicine_name }} · {{ reminder.dosage }}</div>
+                    <div class="small text-muted">{{ reminder.reminder_time|time:"g:i A" }} · {{ reminder.get_instructions_display }} · {{ reminder.get_notification_type_display }}</div>
+                </div>
+                <span class="badge {% if reminder.end_date and reminder.end_date < today %}text-bg-secondary{% else %}text-bg-primary{% endif %}">
+                    {% if reminder.end_date and reminder.end_date < today %}Expired{% else %}Scheduled{% endif %}
+                </span>
+            </div>
+        {% endfor %}
+        </div>
+    {% else %}
+        <p class="text-muted mb-0">No active automatic reminders for today.</p>
+    {% endif %}
+</div>
+
+<div class="card-clean p-3 p-md-4 mb-4">
+    <h4 class="fw-bold mb-3">Upcoming</h4>
+    {% if upcoming_reminders %}
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0">
+                <thead><tr><th>Next time</th><th>Medicine</th><th>Instructions</th><th>Channel</th></tr></thead>
+                <tbody>
+                {% for occurrence, reminder in upcoming_reminders %}
+                    <tr>
+                        <td>{{ occurrence|date:"D, M j" }} · {{ occurrence|time:"g:i A" }}</td>
+                        <td>{{ reminder.medicine_name }} · {{ reminder.dosage }}</td>
+                        <td>{{ reminder.get_instructions_display }}</td>
+                        <td>{{ reminder.get_notification_type_display }}</td>
+                    </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    {% else %}
+        <p class="text-muted mb-0">No future active reminders in the next seven days.</p>
+    {% endif %}
+</div>
+
+<div class="card-clean p-3 p-md-4 mb-4">
+    <h4 class="fw-bold mb-3">Manage reminders</h4>
+    {% if reminders %}
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0">
+                <thead><tr><th>Medicine</th><th>Schedule</th><th>Channel</th><th>Status</th><th>Actions</th></tr></thead>
+                <tbody>
+                {% for reminder in reminders %}
+                    <tr>
+                        <td><strong>{{ reminder.medicine_name }}</strong><br><span class="small text-muted">{{ reminder.dosage }}</span></td>
+                        <td>{{ reminder.reminder_time|time:"g:i A" }} · {{ reminder.get_frequency_display }}{% if reminder.frequency == 'weekdays' %}<br><span class="small text-muted">{{ reminder.weekdays_display }}</span>{% endif %}<br><span class="small text-muted">{{ reminder.start_date }}{% if reminder.end_date %} – {{ reminder.end_date }}{% endif %}</span></td>
+                        <td>{{ reminder.get_notification_type_display }}</td>
+                        <td>
+                            {% if reminder.is_paused %}<span class="badge text-bg-secondary">Paused</span>
+                            {% elif reminder.end_date and reminder.end_date < today %}<span class="badge text-bg-dark">Expired</span>
+                            {% else %}<span class="badge text-bg-success">Active</span>{% endif %}
+                        </td>
+                        <td>
+                            <div class="d-flex flex-wrap gap-1">
+                                <a class="btn btn-sm btn-outline-primary" href="{% url 'medicine_reminder_edit' reminder.id %}">Edit</a>
+                                {% if reminder.is_paused %}
+                                    <form method="post" action="{% url 'medicine_reminder_state' reminder.id 'resume' %}">{% csrf_token %}<button class="btn btn-sm btn-outline-success" type="submit">Resume</button></form>
+                                {% else %}
+                                    <form method="post" action="{% url 'medicine_reminder_state' reminder.id 'pause' %}">{% csrf_token %}<button class="btn btn-sm btn-outline-warning" type="submit">Pause</button></form>
+                                {% endif %}
+                                <form method="post" action="{% url 'medicine_reminder_delete' reminder.id %}" onsubmit="return confirm('Delete this reminder? Its notification history will be retained.');">{% csrf_token %}<button class="btn btn-sm btn-outline-danger" type="submit">Delete</button></form>
+                            </div>
+                        </td>
+                    </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    {% else %}
+        <p class="text-muted mb-0">You have not created an automatic reminder yet.</p>
+    {% endif %}
+</div>
+
+<div class="row g-4">
+    <div class="col-lg-6">
+        <div class="card-clean p-3 p-md-4 h-100">
+            <h4 class="fw-bold mb-3"><i class="bi bi-chat-left-text me-2"></i>SMS history</h4>
+            {% include "reminders/_notification_log.html" with logs=sms_logs %}
+        </div>
+    </div>
+    <div class="col-lg-6">
+        <div class="card-clean p-3 p-md-4 h-100">
+            <h4 class="fw-bold mb-3"><i class="bi bi-whatsapp me-2"></i>WhatsApp history</h4>
+            {% include "reminders/_notification_log.html" with logs=whatsapp_logs %}
+        </div>
+    </div>
+</div>
+{% endblock %}

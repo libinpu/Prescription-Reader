@@ -1,17 +1,51 @@
 import io
 import re
-from datetime import date
+import uuid
+from datetime import date, timedelta
+from decimal import Decimal
+from io import StringIO
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.conf import settings
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.core.management import call_command
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from PIL import Image, ImageDraw, ImageFont
 
-from core.models import CaregiverLink, DoseRecord, Medicine, Prescription, User
+from core.models import (
+    CaregiverLink,
+    DoseRecord,
+    InventoryAlert,
+    InventoryBatch,
+    Medicine,
+    MedicineReminder,
+    MedicineSchedule,
+    NotificationPreferences,
+    PhoneVerification,
+    Prescription,
+    ReminderNotificationLog,
+    User,
+)
 from core.ocr_service import check_tesseract_status, extract_text_from_image, parse_prescription_text
+from core.reminder_services import (
+    VerificationError,
+    process_due_reminders,
+    request_phone_verification,
+    update_notification_preferences,
+    verify_phone_number,
+)
 from core.scheduler import ensure_daily_dose_records
+from core.time_utils import india_now
+from core.twilio_service import (
+    TwilioDeliveryError,
+    TwilioMessageResult,
+    TwilioVerificationResult,
+    check_phone_verification,
+    send_message,
+    start_phone_verification,
+)
 
 
 class MediCareDjangoTests(TestCase):
@@ -217,7 +251,7 @@ class MediCareDjangoTests(TestCase):
         uploaded = SimpleUploadedFile('rx_failure.png', img_bytes.getvalue(), content_type='image/png')
 
         with self.assertLogs('core.views', level='ERROR') as logged:
-            with patch('core.views.extract_text_from_image', side_effect=RuntimeError('test pipeline failure')):
+            with patch('core.ocr_service.extract_text_from_image', side_effect=RuntimeError('test pipeline failure')):
                 response = self.client.post(
                     reverse('prescription_upload'),
                     {'prescription_image': uploaded},
@@ -404,3 +438,780 @@ class MediCareDjangoTests(TestCase):
         resp = self.client.post(reverse('sos_trigger'), follow=True)
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, 'SOS')
+
+
+class MedicineInventoryTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            email='inventory@example.com',
+            name='Inventory User',
+            phone='9876543000',
+            password='secret123',
+        )
+        self.other_user = User.objects.create_user(
+            email='other-inventory@example.com',
+            name='Other Inventory User',
+            phone='9876543001',
+            password='secret123',
+        )
+        self.client.force_login(self.user)
+
+    def _add_batch(
+        self,
+        name='Metformin',
+        batch_number='M-001',
+        quantity='100',
+        threshold='10',
+        expiry_date=None,
+        prescription_id='',
+    ):
+        creation_key = uuid.uuid4()
+        purchase_date = date.today()
+        response = self.client.post(reverse('inventory_add'), {
+            'medicine_name': name,
+            'generic_name': 'Metformin hydrochloride',
+            'batch_number': batch_number,
+            'medicine_form': 'tablet',
+            'unit': 'tablets',
+            'initial_quantity': quantity,
+            'purchase_date': purchase_date.isoformat(),
+            'expiry_date': expiry_date.isoformat() if expiry_date else '',
+            'low_stock_threshold': threshold,
+            'notes': '',
+            'creation_key': str(creation_key),
+            'prescription_id': str(prescription_id),
+        })
+        self.assertEqual(response.status_code, 302)
+        return InventoryBatch.objects.get(user=self.user, creation_key=creation_key)
+
+    def _direct_batch(self, **kwargs):
+        values = {
+            'user': self.user,
+            'medicine_name': 'Test medicine',
+            'medicine_form': 'tablet',
+            'quantity_purchased': Decimal('20'),
+            'current_quantity': Decimal('20'),
+            'unit': 'tablets',
+            'purchase_date': date.today() - timedelta(days=60),
+            'low_stock_threshold': Decimal('5'),
+        }
+        values.update(kwargs)
+        return InventoryBatch.objects.create(**values)
+
+    def test_create_edit_archive_and_retain_transaction_history(self):
+        expiry = date.today() + timedelta(days=90)
+        batch = self._add_batch(expiry_date=expiry)
+        self.assertEqual(batch.current_quantity, Decimal('100'))
+        self.assertEqual(batch.quantity_purchased, Decimal('100'))
+        self.assertEqual(batch.transactions.get().transaction_type, 'purchase')
+
+        response = self.client.post(reverse('inventory_edit', args=[batch.id]), {
+            'medicine_name': 'Metformin XR',
+            'generic_name': 'Metformin hydrochloride',
+            'batch_number': batch.batch_number,
+            'medicine_form': 'tablet',
+            'unit': 'ml',
+            'purchase_date': date.today().isoformat(),
+            'expiry_date': expiry.isoformat(),
+            'low_stock_threshold': '12',
+            'notes': 'Keep dry',
+        })
+        self.assertEqual(response.status_code, 302)
+        batch.refresh_from_db()
+        self.assertEqual(batch.medicine_name, 'Metformin XR')
+        self.assertEqual(batch.current_quantity, Decimal('100'))
+        self.assertEqual(batch.unit, 'tablets')
+
+        response = self.client.post(reverse('inventory_delete', args=[batch.id]))
+        self.assertEqual(response.status_code, 302)
+        batch.refresh_from_db()
+        self.assertTrue(batch.is_archived)
+        self.assertEqual(batch.transactions.count(), 1)
+        self.assertContains(self.client.get(reverse('inventory_index') + '?status=archived'), 'Metformin XR')
+
+    def test_inventory_form_rejects_negative_quantities_and_invalid_dates(self):
+        base_payload = {
+            'medicine_name': 'Invalid medicine',
+            'generic_name': '',
+            'batch_number': 'BAD-001',
+            'medicine_form': 'tablet',
+            'unit': 'tablets',
+            'initial_quantity': '10',
+            'purchase_date': date.today().isoformat(),
+            'expiry_date': (date.today() + timedelta(days=90)).isoformat(),
+            'low_stock_threshold': '2',
+            'notes': '',
+            'prescription_id': '',
+        }
+        cases = [
+            ({'initial_quantity': '-1'}, None),
+            ({'low_stock_threshold': '-2'}, None),
+            ({'expiry_date': ''}, None),
+            (
+                {'expiry_date': (date.today() - timedelta(days=1)).isoformat()},
+                'Expiry date cannot be earlier than purchase date.',
+            ),
+        ]
+        for overrides, expected_error in cases:
+            response = self.client.post(reverse('inventory_add'), {
+                **base_payload,
+                **overrides,
+                'creation_key': str(uuid.uuid4()),
+            })
+            self.assertEqual(response.status_code, 200)
+            if expected_error:
+                self.assertContains(response, expected_error)
+        self.assertFalse(InventoryBatch.objects.filter(user=self.user).exists())
+
+    def test_stock_usage_replay_and_negative_stock_protection(self):
+        batch = self._add_batch(expiry_date=date.today() + timedelta(days=90))
+        key = str(uuid.uuid4())
+        payload = {
+            'transaction_type': 'usage',
+            'quantity': '10',
+            'reason': 'Taken as directed',
+            'idempotency_key': key,
+        }
+        response = self.client.post(reverse('inventory_detail', args=[batch.id]), payload)
+        self.assertEqual(response.status_code, 302)
+        response = self.client.post(reverse('inventory_detail', args=[batch.id]), payload)
+        self.assertEqual(response.status_code, 302)
+        batch.refresh_from_db()
+        self.assertEqual(batch.current_quantity, Decimal('90'))
+        self.assertEqual(batch.transactions.count(), 2)
+
+        response = self.client.post(
+            reverse('inventory_detail', args=[batch.id]),
+            {**payload, 'quantity': '9'},
+        )
+        self.assertEqual(response.status_code, 400)
+        batch.refresh_from_db()
+        self.assertEqual(batch.current_quantity, Decimal('90'))
+
+        for transaction_type, quantity in (
+            ('purchase', '20'),
+            ('adjustment_out', '5'),
+            ('adjustment_in', '2'),
+        ):
+            response = self.client.post(reverse('inventory_detail', args=[batch.id]), {
+                'transaction_type': transaction_type,
+                'quantity': quantity,
+                'reason': 'Stock count',
+                'idempotency_key': str(uuid.uuid4()),
+            })
+            self.assertEqual(response.status_code, 302)
+            batch.refresh_from_db()
+        self.assertEqual(batch.current_quantity, Decimal('107'))
+        self.assertEqual(batch.quantity_purchased, Decimal('120'))
+        self.assertEqual(batch.transactions.count(), 5)
+
+        response = self.client.post(reverse('inventory_detail', args=[batch.id]), {
+            'transaction_type': 'usage',
+            'quantity': '108',
+            'reason': '',
+            'idempotency_key': str(uuid.uuid4()),
+        })
+        self.assertEqual(response.status_code, 400)
+        batch.refresh_from_db()
+        self.assertEqual(batch.current_quantity, Decimal('107'))
+
+    def test_expired_batches_cannot_be_used_or_presented_as_available(self):
+        batch = self._direct_batch(
+            batch_number='EXPIRED-001',
+            expiry_date=date.today() - timedelta(days=1),
+        )
+        response = self.client.post(reverse('inventory_detail', args=[batch.id]), {
+            'transaction_type': 'usage',
+            'quantity': '1',
+            'reason': '',
+            'idempotency_key': str(uuid.uuid4()),
+        })
+        self.assertEqual(response.status_code, 400)
+        batch.refresh_from_db()
+        self.assertEqual(batch.current_quantity, Decimal('20'))
+        available_response = self.client.get(reverse('inventory_index') + '?status=available')
+        self.assertNotContains(available_response, batch.batch_number)
+        expired_response = self.client.get(reverse('inventory_index') + '?status=expired')
+        self.assertContains(expired_response, batch.batch_number)
+
+    def test_batch_without_expiry_is_not_available_for_use(self):
+        batch = self._direct_batch(batch_number='UNKNOWN-001', expiry_date=None)
+        response = self.client.get(reverse('inventory_index') + '?status=available')
+        self.assertNotContains(response, 'UNKNOWN-001')
+        response = self.client.post(reverse('inventory_detail', args=[batch.id]), {
+            'transaction_type': 'usage',
+            'quantity': '1',
+            'reason': '',
+            'idempotency_key': str(uuid.uuid4()),
+        })
+        self.assertEqual(response.status_code, 400)
+        batch.refresh_from_db()
+        self.assertEqual(batch.current_quantity, Decimal('20'))
+
+    def test_low_stock_and_expiry_alerts_are_deduplicated(self):
+        today = date.today()
+        self._direct_batch(
+            medicine_name='Low stock drug',
+            batch_number='LOW',
+            current_quantity=Decimal('2'),
+            low_stock_threshold=Decimal('5'),
+            expiry_date=today + timedelta(days=60),
+        )
+        self._direct_batch(
+            medicine_name='Seven day drug',
+            batch_number='7D',
+            current_quantity=Decimal('20'),
+            low_stock_threshold=Decimal('2'),
+            expiry_date=today + timedelta(days=7),
+        )
+        self._direct_batch(
+            medicine_name='Thirty day drug',
+            batch_number='30D',
+            current_quantity=Decimal('20'),
+            low_stock_threshold=Decimal('2'),
+            expiry_date=today + timedelta(days=30),
+        )
+        self._direct_batch(
+            medicine_name='Expired drug',
+            batch_number='OLD',
+            current_quantity=Decimal('20'),
+            low_stock_threshold=Decimal('2'),
+            expiry_date=today - timedelta(days=1),
+        )
+
+        dashboard = self.client.get(reverse('dashboard'))
+        self.assertEqual(dashboard.status_code, 200)
+        self.assertContains(dashboard, 'Low stock drug')
+        self.assertContains(dashboard, 'Seven day drug')
+        self.assertEqual(InventoryAlert.objects.filter(batch__user=self.user, is_active=True).count(), 4)
+        self.client.get(reverse('dashboard'))
+        self.assertEqual(InventoryAlert.objects.filter(batch__user=self.user).count(), 4)
+
+    def test_multiple_batches_have_independent_expiry_filters(self):
+        today = date.today()
+        first = self._direct_batch(
+            medicine_name='Amlodipine',
+            batch_number='AM-7',
+            expiry_date=today + timedelta(days=5),
+        )
+        second = self._direct_batch(
+            medicine_name='Amlodipine',
+            batch_number='AM-30',
+            expiry_date=today + timedelta(days=20),
+        )
+        response = self.client.get(reverse('inventory_index') + '?q=Amlodipine&status=expiring_7')
+        self.assertContains(response, first.batch_number)
+        self.assertNotContains(response, second.batch_number)
+        response = self.client.get(reverse('inventory_index') + '?q=Amlodipine')
+        self.assertContains(response, first.batch_number)
+        self.assertContains(response, second.batch_number)
+
+    def test_inventory_routes_are_scoped_to_the_authenticated_user(self):
+        batch = self._direct_batch()
+        self.client.force_login(self.other_user)
+        self.assertEqual(self.client.get(reverse('inventory_detail', args=[batch.id])).status_code, 404)
+        self.assertEqual(self.client.get(reverse('inventory_edit', args=[batch.id])).status_code, 404)
+        self.assertEqual(self.client.post(reverse('inventory_delete', args=[batch.id])).status_code, 404)
+        response = self.client.get(reverse('inventory_index'))
+        self.assertNotContains(response, 'Test medicine')
+
+    def test_prescription_stock_link_requires_confirmation_and_never_auto_adds(self):
+        prescription = Prescription.objects.create(
+            user=self.user,
+            image='prescriptions/test-prescription.png',
+            original_filename='test-prescription.png',
+            extracted_text='Tab. Metformin 500 mg 1-0-1 after food for 30 days',
+            processing_status='processed',
+        )
+        result = self.client.get(reverse('prescription_result', args=[prescription.id]))
+        self.assertContains(result, 'Confirm and add to stock')
+        self.assertFalse(InventoryBatch.objects.filter(user=self.user).exists())
+
+        self.client.post(reverse('prescription_verify', args=[prescription.id]), {
+            'medicine_name': ['Metformin'],
+            'dosage': ['500 mg'],
+            'frequency': ['1-0-1'],
+            'food_instruction': ['after_food'],
+            'additional_instructions': [''],
+            'morning_time': ['08:00'],
+            'afternoon_time': [''],
+            'night_time': ['20:00'],
+        })
+        self.assertFalse(InventoryBatch.objects.filter(user=self.user).exists())
+
+        add_url = (
+            reverse('inventory_add')
+            + f'?medicine_name=Metformin&prescription_id={prescription.id}'
+        )
+        add_page = self.client.get(add_url)
+        self.assertContains(add_page, 'value="Metformin"')
+        batch = self._add_batch(
+            name='Metformin',
+            batch_number='RX-001',
+            quantity='30',
+            expiry_date=date.today() + timedelta(days=120),
+            prescription_id=prescription.id,
+        )
+        self.assertEqual(batch.prescription_id, prescription.id)
+        self.assertEqual(batch.current_quantity, Decimal('30'))
+
+    def test_scheduling_a_reminder_does_not_deduct_inventory(self):
+        batch = self._add_batch(expiry_date=date.today() + timedelta(days=90))
+        medicine = Medicine.objects.create(
+            user=self.user,
+            medicine_name='Metformin',
+            dosage='500 mg',
+            frequency='Daily',
+        )
+        MedicineSchedule.objects.create(medicine=medicine, scheduled_time='08:00')
+        self.client.get(reverse('dashboard'))
+        batch.refresh_from_db()
+        self.assertEqual(batch.current_quantity, Decimal('100'))
+
+
+class TwilioMedicineReminderTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            email='twilio-reminder@example.com',
+            name='Reminder User',
+            phone='9876543002',
+            password='secret123',
+        )
+        self.other_user = User.objects.create_user(
+            email='twilio-other@example.com',
+            name='Other Reminder User',
+            phone='9876543003',
+            password='secret123',
+        )
+        self.client.force_login(self.user)
+        self.now = india_now().replace(second=0, microsecond=0)
+
+    def _create_reminder(self, **overrides):
+        values = {
+            'user': self.user,
+            'medicine_name': 'Paracetamol',
+            'dosage': '1 tablet',
+            'reminder_time': (self.now - timedelta(minutes=1)).time(),
+            'start_date': self.now.date(),
+            'frequency': 'daily',
+            'weekdays': [],
+            'instructions': 'after_food',
+            'notification_type': 'sms',
+        }
+        values.update(overrides)
+        return MedicineReminder.objects.create(**values)
+
+    def _enable_channel(self, channel='sms'):
+        values = {
+            'phone_number': '+919876543210',
+            'phone_verified_at': self.now.replace(tzinfo=None),
+        }
+        if channel in ('sms', 'both'):
+            values['sms_enabled'] = True
+            values['sms_consent_at'] = self.now.replace(tzinfo=None)
+        if channel in ('whatsapp', 'both'):
+            values['whatsapp_enabled'] = True
+            values['whatsapp_consent_at'] = self.now.replace(tzinfo=None)
+        return NotificationPreferences.objects.create(user=self.user, **values)
+
+    def test_dashboard_create_pause_resume_delete_and_user_isolation(self):
+        due_reminder = self._create_reminder()
+        response = self.client.get(reverse('automatic_reminders'))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Automatic Medicine Reminders')
+        self.assertContains(response, 'Paracetamol')
+
+        response = self.client.post(
+            reverse('medicine_reminder_edit', args=[due_reminder.id]),
+            {
+                'medicine_name': 'Paracetamol XR',
+                'dosage': '2 tablets',
+                'reminder_time': '14:30',
+                'start_date': self.now.date().isoformat(),
+                'end_date': '',
+                'frequency': 'daily',
+                'instructions': 'before_food',
+                'notification_type': 'both',
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        due_reminder.refresh_from_db()
+        self.assertEqual(due_reminder.medicine_name, 'Paracetamol XR')
+        self.assertEqual(due_reminder.notification_type, 'both')
+
+        response = self.client.post(reverse(
+            'medicine_reminder_state', args=[due_reminder.id, 'pause']
+        ))
+        self.assertEqual(response.status_code, 302)
+        due_reminder.refresh_from_db()
+        self.assertTrue(due_reminder.is_paused)
+
+        self.client.post(reverse(
+            'medicine_reminder_state', args=[due_reminder.id, 'resume']
+        ))
+        due_reminder.refresh_from_db()
+        self.assertFalse(due_reminder.is_paused)
+
+        self.client.force_login(self.other_user)
+        self.assertEqual(
+            self.client.get(reverse('medicine_reminder_edit', args=[due_reminder.id])).status_code,
+            404,
+        )
+        self.assertEqual(
+            self.client.post(reverse('medicine_reminder_delete', args=[due_reminder.id])).status_code,
+            404,
+        )
+
+        self.client.force_login(self.user)
+        self.client.post(reverse('medicine_reminder_delete', args=[due_reminder.id]))
+        due_reminder.refresh_from_db()
+        self.assertTrue(due_reminder.is_deleted)
+
+    def test_primary_dashboard_shows_phone_verification_warning(self):
+        response = self.client.get(reverse('dashboard'))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'No verified mobile number')
+        self.assertContains(response, reverse('notification_preferences'))
+
+    def test_weekday_validation_and_reminder_form_create(self):
+        response = self.client.post(reverse('medicine_reminder_add'), {
+            'medicine_name': 'Vitamin D',
+            'dosage': '1 capsule',
+            'reminder_time': '09:15',
+            'start_date': self.now.date().isoformat(),
+            'end_date': '',
+            'frequency': 'weekdays',
+            'instructions': 'after_food',
+            'notification_type': 'whatsapp',
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Select at least one weekday.')
+        self.assertFalse(MedicineReminder.objects.filter(user=self.user).exists())
+
+        response = self.client.post(reverse('medicine_reminder_add'), {
+            'medicine_name': 'Vitamin D',
+            'dosage': '1 capsule',
+            'reminder_time': '09:15',
+            'start_date': self.now.date().isoformat(),
+            'end_date': '',
+            'frequency': 'weekdays',
+            'weekdays': ['0', '2', '4'],
+            'instructions': 'after_food',
+            'notification_type': 'whatsapp',
+        })
+        self.assertEqual(response.status_code, 302)
+        reminder = MedicineReminder.objects.get(user=self.user)
+        self.assertEqual(reminder.weekdays, [0, 2, 4])
+        self.assertEqual(reminder.notification_type, 'whatsapp')
+
+    @override_settings(DEBUG=True, TWILIO_TEST_MODE=True)
+    def test_test_mode_verifies_phone_without_provider_call_and_requires_consent(self):
+        with (
+            patch('core.reminder_services.secrets.randbelow', return_value=123456),
+            patch('core.reminder_services.send_message') as send_mock,
+            patch('core.reminder_services.start_phone_verification') as verify_start_mock,
+        ):
+            unverified, _ = NotificationPreferences.objects.get_or_create(user=self.user)
+            with self.assertRaises(VerificationError):
+                update_notification_preferences(unverified, True, False)
+            verification, code = request_phone_verification(self.user, '+919876543210')
+        self.assertEqual(verification.delivery_status, 'simulated')
+        self.assertEqual(code, '123456')
+        self.assertNotEqual(verification.code_hash, code)
+        self.assertEqual(PhoneVerification.objects.get(user=self.user).code_hash, verification.code_hash)
+        send_mock.assert_not_called()
+        verify_start_mock.assert_not_called()
+
+        with self.assertRaises(VerificationError):
+            verify_phone_number(self.user, '+919876543210', '000000')
+        verification.refresh_from_db()
+        self.assertEqual(verification.attempt_count, 1)
+        preferences = verify_phone_number(self.user, '+919876543210', code)
+        self.assertEqual(preferences.phone_number, '+919876543210')
+        self.assertIsNotNone(preferences.phone_verified_at)
+
+        preferences = update_notification_preferences(preferences, True, True)
+        self.assertTrue(preferences.sms_enabled)
+        self.assertTrue(preferences.whatsapp_enabled)
+        self.assertIsNotNone(preferences.sms_consent_at)
+
+        preferences = update_notification_preferences(preferences, False, False)
+        self.assertFalse(preferences.sms_enabled)
+        self.assertIsNotNone(preferences.sms_revoked_at)
+
+    @override_settings(TWILIO_TEST_MODE=False)
+    def test_production_phone_verification_uses_twilio_verify(self):
+        verification_result = TwilioVerificationResult(
+            sid='VE' + 'a' * 32,
+            status='pending',
+        )
+        with (
+            patch(
+                'core.reminder_services.start_phone_verification',
+                return_value=verification_result,
+            ) as start_mock,
+            patch(
+                'core.reminder_services.check_phone_verification',
+                side_effect=[
+                    TwilioVerificationResult(sid=verification_result.sid, status='pending'),
+                    TwilioVerificationResult(sid=verification_result.sid, status='approved'),
+                ],
+            ) as check_mock,
+        ):
+            verification, test_code = request_phone_verification(
+                self.user, '+919876543210'
+            )
+            self.assertIsNone(test_code)
+            self.assertEqual(verification.twilio_verification_sid, verification_result.sid)
+            self.assertEqual(verification.delivery_status, 'sent')
+            self.assertEqual(verification.code_hash, '')
+            with self.assertRaises(VerificationError):
+                verify_phone_number(self.user, '+919876543210', '111111')
+            preferences = verify_phone_number(
+                self.user, '+919876543210', '123456'
+            )
+
+        self.assertEqual(start_mock.call_args.args, ('+919876543210',))
+        self.assertEqual(check_mock.call_count, 2)
+        self.assertEqual(preferences.phone_number, '+919876543210')
+        self.assertIsNotNone(preferences.phone_verified_at)
+        verification.refresh_from_db()
+        self.assertEqual(verification.attempt_count, 2)
+
+    @override_settings(TWILIO_TEST_MODE=False)
+    def test_phone_verification_rate_limit_applies_across_accounts_per_number(self):
+        for _ in range(3):
+            PhoneVerification.objects.create(
+                user=self.other_user,
+                phone_number='+919876543210',
+                expires_at=self.now.replace(tzinfo=None) + timedelta(minutes=10),
+            )
+        with self.assertRaisesMessage(VerificationError, 'Too many verification requests'):
+            request_phone_verification(self.user, '+919876543210')
+        self.assertFalse(PhoneVerification.objects.filter(user=self.user).exists())
+
+    @override_settings(DEBUG=True, TWILIO_TEST_MODE=True)
+    def test_phone_number_must_use_international_format(self):
+        response = self.client.post(reverse('notification_preferences'), {
+            'action': 'send_verification',
+            'phone_number': '9876543210',
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Enter a valid international number')
+        self.assertFalse(PhoneVerification.objects.filter(user=self.user).exists())
+
+    @override_settings(DEBUG=True, TWILIO_TEST_MODE=True)
+    def test_due_reminder_is_simulated_once_and_management_command_dry_run_is_safe(self):
+        self._create_reminder()
+        self._enable_channel('sms')
+        output = StringIO()
+        call_command('send_medicine_reminders', '--dry-run', stdout=output)
+        self.assertIn('dry-run: 1', output.getvalue())
+        self.assertFalse(ReminderNotificationLog.objects.exists())
+
+        with patch('core.reminder_services.send_message') as send_mock:
+            first = process_due_reminders(now=self.now)
+            second = process_due_reminders(now=self.now)
+        self.assertEqual(first['simulated'], 1)
+        self.assertEqual(second['duplicate'], 1)
+        self.assertEqual(ReminderNotificationLog.objects.count(), 1)
+        self.assertEqual(ReminderNotificationLog.objects.get().status, 'simulated')
+        send_mock.assert_not_called()
+
+    @override_settings(TWILIO_TEST_MODE=False)
+    def test_sms_and_whatsapp_are_sent_once_with_sid_recorded(self):
+        reminder = self._create_reminder(notification_type='both')
+        self._enable_channel('both')
+        sent_results = [
+            TwilioMessageResult(sid='SM' + 'a' * 32, status='queued'),
+            TwilioMessageResult(sid='SM' + 'b' * 32, status='queued'),
+        ]
+        with patch('core.reminder_services.send_message', side_effect=sent_results) as send_mock:
+            result = process_due_reminders(now=self.now)
+            repeated = process_due_reminders(now=self.now)
+
+        self.assertEqual(result['sent'], 2)
+        self.assertEqual(repeated['duplicate'], 2)
+        self.assertEqual(send_mock.call_count, 2)
+        self.assertEqual(
+            set(ReminderNotificationLog.objects.filter(reminder=reminder).values_list('channel', flat=True)),
+            {'sms', 'whatsapp'},
+        )
+        self.assertEqual(
+            ReminderNotificationLog.objects.filter(status='sent').count(),
+            2,
+        )
+        self.assertEqual(ReminderNotificationLog.objects.exclude(twilio_message_sid__isnull=True).count(), 2)
+
+    @override_settings(TWILIO_TEST_MODE=False)
+    def test_expired_paused_and_non_selected_weekday_reminders_are_not_sent(self):
+        self._create_reminder(is_paused=True)
+        self._create_reminder(
+            medicine_name='Expired medicine',
+            start_date=self.now.date() - timedelta(days=3),
+            end_date=self.now.date() - timedelta(days=1),
+        )
+        self._create_reminder(
+            medicine_name='Wrong weekday',
+            frequency='weekdays',
+            weekdays=[(self.now.weekday() + 1) % 7],
+        )
+        self._enable_channel('sms')
+        with patch('core.reminder_services.send_message') as send_mock:
+            summary = process_due_reminders(now=self.now)
+        self.assertEqual(summary['due'], 0)
+        self.assertFalse(ReminderNotificationLog.objects.exists())
+        send_mock.assert_not_called()
+
+    @override_settings(TWILIO_TEST_MODE=False)
+    def test_rate_limit_failure_is_logged_and_retried_without_duplicate_occurrence(self):
+        reminder = self._create_reminder()
+        self._enable_channel('sms')
+        rate_limit = TwilioDeliveryError('Rate limited', code='20429', retryable=True)
+        sent_result = TwilioMessageResult(sid='SM' + 'c' * 32, status='queued')
+        with patch(
+            'core.reminder_services.send_message',
+            side_effect=[rate_limit, sent_result],
+        ) as send_mock:
+            first = process_due_reminders(now=self.now)
+            retry = process_due_reminders(now=self.now)
+            repeated = process_due_reminders(now=self.now)
+
+        self.assertEqual(first['failed'], 1)
+        self.assertEqual(retry['sent'], 1)
+        self.assertEqual(repeated['duplicate'], 1)
+        self.assertEqual(send_mock.call_count, 2)
+        attempts = list(
+            ReminderNotificationLog.objects.filter(reminder=reminder).order_by('attempt_number')
+        )
+        self.assertEqual([attempt.attempt_number for attempt in attempts], [1, 2])
+        self.assertEqual([attempt.status for attempt in attempts], ['failed', 'sent'])
+        self.assertEqual(attempts[0].error_code, '20429')
+
+    @override_settings(TWILIO_TEST_MODE=False)
+    def test_unverified_or_nonconsenting_number_is_skipped(self):
+        self._create_reminder()
+        NotificationPreferences.objects.create(user=self.user, phone_number='+919876543210')
+        with patch('core.reminder_services.send_message') as send_mock:
+            summary = process_due_reminders(now=self.now)
+        self.assertEqual(summary['skipped'], 1)
+        self.assertEqual(ReminderNotificationLog.objects.get().status, 'skipped')
+        send_mock.assert_not_called()
+
+    @override_settings(TWILIO_TEST_MODE=False)
+    def test_reminders_are_sent_only_to_each_reminder_owners_verified_number(self):
+        self._create_reminder()
+        other_reminder = MedicineReminder.objects.create(
+            user=self.other_user,
+            medicine_name='Vitamin D',
+            dosage='1 capsule',
+            reminder_time=(self.now - timedelta(minutes=1)).time(),
+            start_date=self.now.date(),
+            frequency='daily',
+            weekdays=[],
+            instructions='after_food',
+            notification_type='sms',
+        )
+        self._enable_channel('sms')
+        NotificationPreferences.objects.create(
+            user=self.other_user,
+            phone_number='+919876543211',
+            phone_verified_at=self.now.replace(tzinfo=None),
+            sms_enabled=True,
+            sms_consent_at=self.now.replace(tzinfo=None),
+        )
+        with patch(
+            'core.reminder_services.send_message',
+            side_effect=[
+                TwilioMessageResult(sid='SM' + 'f' * 32, status='queued'),
+                TwilioMessageResult(sid='SM' + 'g' * 32, status='queued'),
+            ],
+        ) as send_mock:
+            summary = process_due_reminders(now=self.now)
+
+        self.assertEqual(summary['sent'], 2)
+        recipients = {
+            call.args[1] for call in send_mock.call_args_list
+        }
+        self.assertEqual(recipients, {'+919876543210', '+919876543211'})
+        self.assertTrue(ReminderNotificationLog.objects.filter(reminder=other_reminder).exists())
+
+    @override_settings(
+        TWILIO_ACCOUNT_SID='AC' + 'a' * 32,
+        TWILIO_AUTH_TOKEN='auth-token-for-test',
+        TWILIO_VERIFY_SERVICE_SID='VA' + 'b' * 32,
+        TWILIO_PHONE_NUMBER='+15551234567',
+        TWILIO_WHATSAPP_NUMBER='whatsapp:+15557654321',
+        TWILIO_WHATSAPP_CONTENT_SID='HX' + 'c' * 32,
+    )
+    def test_twilio_client_receives_sms_and_approved_whatsapp_template_parameters(self):
+        class FakeMessage:
+            sid = 'SM' + 'd' * 32
+            status = 'queued'
+
+        fake_verification = SimpleNamespace(sid='VE' + 'e' * 32, status='pending')
+        fake_check = SimpleNamespace(sid=fake_verification.sid, status='approved')
+        with patch('twilio.rest.Client') as client_class:
+            client_class.return_value.messages.create.return_value = FakeMessage()
+            verify_service = client_class.return_value.verify.v2.services.return_value
+            verify_service.verifications.create.return_value = fake_verification
+            verify_service.verification_checks.create.return_value = fake_check
+            sms = send_message('sms', '+919876543210', 'Reminder body')
+            whatsapp = send_message(
+                'whatsapp',
+                '+919876543210',
+                'Reminder body',
+                content_variables={'1': 'Paracetamol'},
+            )
+            started = start_phone_verification('+919876543210')
+            checked = check_phone_verification('+919876543210', '123456')
+
+        self.assertEqual(sms.sid, FakeMessage.sid)
+        self.assertEqual(whatsapp.status, 'queued')
+        self.assertEqual(started.sid, fake_verification.sid)
+        self.assertEqual(checked.status, 'approved')
+        calls = client_class.return_value.messages.create.call_args_list
+        self.assertEqual(calls[0].kwargs['from_'], '+15551234567')
+        self.assertEqual(calls[0].kwargs['to'], '+919876543210')
+        self.assertEqual(calls[0].kwargs['body'], 'Reminder body')
+        self.assertEqual(calls[1].kwargs['from_'], 'whatsapp:+15557654321')
+        self.assertEqual(calls[1].kwargs['to'], 'whatsapp:+919876543210')
+        self.assertEqual(calls[1].kwargs['content_sid'], 'HX' + 'c' * 32)
+        self.assertEqual(
+            verify_service.verifications.create.call_args.kwargs,
+            {'to': '+919876543210', 'channel': 'sms'},
+        )
+        self.assertEqual(
+            verify_service.verification_checks.create.call_args.kwargs,
+            {'to': '+919876543210', 'code': '123456'},
+        )
+
+    def test_signed_twilio_status_callback_updates_delivery_and_rejects_bad_signatures(self):
+        reminder = self._create_reminder()
+        log = ReminderNotificationLog.objects.create(
+            user=self.user,
+            reminder=reminder,
+            medicine_name=reminder.medicine_name,
+            dosage=reminder.dosage,
+            occurrence_at=(self.now - timedelta(minutes=1)).replace(tzinfo=None),
+            channel='sms',
+            status='sent',
+            twilio_message_sid='SM' + 'e' * 32,
+        )
+        with patch('core.reminder_views.validate_twilio_signature', return_value=False):
+            rejected = self.client.post(reverse('twilio_status_callback'), {
+                'MessageSid': log.twilio_message_sid,
+                'MessageStatus': 'delivered',
+            })
+        self.assertEqual(rejected.status_code, 403)
+        log.refresh_from_db()
+        self.assertEqual(log.status, 'sent')
+
+        with patch('core.reminder_views.validate_twilio_signature', return_value=True):
+            accepted = self.client.post(reverse('twilio_status_callback'), {
+                'MessageSid': log.twilio_message_sid,
+                'MessageStatus': 'delivered',
+            })
+        self.assertEqual(accepted.status_code, 204)
+        log.refresh_from_db()
+        self.assertEqual(log.status, 'delivered')

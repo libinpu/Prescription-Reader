@@ -1,5 +1,5 @@
 from django.urls import path
-from core import views, saas_views
+from core import inventory_views, reminder_views, views, saas_views
 
 urlpatterns = [
     path('', views.landing, name='landing'),
@@ -35,10 +35,39 @@ urlpatterns = [
     path('medicines/<int:med_id>/toggle/', views.medicines_toggle, name='medicines_toggle'),
     path('medicines/<int:med_id>/delete/', views.medicines_delete, name='medicines_delete'),
 
+    path('inventory/', inventory_views.inventory_index, name='inventory_index'),
+    path('inventory/add/', inventory_views.inventory_add, name='inventory_add'),
+    path('inventory/<int:batch_id>/', inventory_views.inventory_detail, name='inventory_detail'),
+    path('inventory/<int:batch_id>/edit/', inventory_views.inventory_edit, name='inventory_edit'),
+    path('inventory/<int:batch_id>/delete/', inventory_views.inventory_delete, name='inventory_delete'),
+
     path('reminders/', views.reminders_index, name='reminders_index'),
     path('reminders/due/', views.reminders_due_api, name='reminders_due_api'),
     path('reminders/confirm/<int:dose_id>/', views.confirm_dose, name='confirm_dose'),
     path('reminders/snooze/<int:dose_id>/', views.snooze_dose, name='snooze_dose'),
+    path('medicine-reminders/', reminder_views.reminder_dashboard, name='automatic_reminders'),
+    path('medicine-reminders/add/', reminder_views.reminder_add, name='medicine_reminder_add'),
+    path(
+        'medicine-reminders/<int:reminder_id>/edit/',
+        reminder_views.reminder_edit,
+        name='medicine_reminder_edit',
+    ),
+    path(
+        'medicine-reminders/<int:reminder_id>/delete/',
+        reminder_views.reminder_delete,
+        name='medicine_reminder_delete',
+    ),
+    path(
+        'medicine-reminders/<int:reminder_id>/<str:action>/',
+        reminder_views.reminder_set_pause,
+        name='medicine_reminder_state',
+    ),
+    path(
+        'medicine-reminders/notifications/',
+        reminder_views.notification_preferences,
+        name='notification_preferences',
+    ),
+    path('twilio/status/', reminder_views.twilio_status_callback, name='twilio_status_callback'),
 
     path('caregivers/', views.caregivers_index, name='caregivers_index'),
     path('caregivers/generate-code/', views.caregivers_generate_code, name='caregivers_generate_code'),

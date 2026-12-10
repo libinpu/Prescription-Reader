@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}Phone &amp; notification consent - {{ t.app_name }}{% endblock %}
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-lg-8">
+        <div class="card-clean p-4 mb-4">
+            <div class="d-flex justify-content-between align-items-center gap-2 mb-3">
+                <h2 class="fw-bold mb-0"><i class="bi bi-phone me-2"></i>Phone verification</h2>
+                <a class="btn btn-outline-secondary" href="{% url 'automatic_reminders' %}">Back to reminders</a>
+            </div>
+            {% if test_mode %}
+                <div class="alert alert-warning">Local safe test mode is on. A simulated code is shown after requesting verification; no SMS is sent.</div>
+            {% endif %}
+            {% if preferences.phone_verified_at %}
+                <p>Verified number: <strong>{{ preferences.phone_number }}</strong></p>
+            {% else %}
+                <p class="text-muted">No phone number is verified yet. Enter your own mobile number in international format, for example +919876543210. Twilio Verify sends and checks the one-time code.</p>
+            {% endif %}
+            <form method="post" class="row g-2 align-items-end">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="send_verification">
+                <div class="col-md-8">
+                    <label class="form-label fw-semibold" for="{{ phone_form.phone_number.id_for_label }}">Mobile number</label>
+                    {{ phone_form.phone_number }}
+                    {% for error in phone_form.phone_number.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}
+                </div>
+                <div class="col-md-4"><button class="btn btn-primary-teal w-100" type="submit">Send verification code</button></div>
+            </form>
+            {% if pending_phone %}
+                <hr>
+                <form method="post" class="row g-2 align-items-end">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="verify_phone">
+                    <input type="hidden" name="phone_number" value="{{ pending_phone }}">
+                    <div class="col-md-8">
+                        <label class="form-label fw-semibold" for="{{ verification_form.code.id_for_label }}">Six-digit code sent to {{ pending_phone }}</label>
+                        {{ verification_form.code }}
+                        {% for error in verification_form.code.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}
+                    </div>
+                    <div class="col-md-4"><button class="btn btn-outline-primary w-100" type="submit">Verify number</button></div>
+                </form>
+            {% endif %}
+        </div>
+
+        <div class="card-clean p-4">
+            <h3 class="fw-bold mb-2">Notification consent</h3>
+            <p class="text-muted">Messages go only to your verified number. OTP verification and reminders may incur Twilio/carrier charges and are subject to Twilio rate limits. You can turn either channel off here at any time. WhatsApp reminders may require an approved Twilio Content Template.</p>
+            <form method="post">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="save_consent">
+                <div class="form-check mb-3">
+                    {{ consent_form.sms_enabled }}
+                    <label class="form-check-label" for="{{ consent_form.sms_enabled.id_for_label }}">I consent to medicine reminders by SMS.</label>
+                </div>
+                <div class="form-check mb-3">
+                    {{ consent_form.whatsapp_enabled }}
+                    <label class="form-check-label" for="{{ consent_form.whatsapp_enabled.id_for_label }}">I consent to medicine reminders by WhatsApp.</label>
+                </div>
+                {% if not preferences.phone_verified_at %}<div class="small text-warning mb-3">Verify your number before enabling either channel.</div>{% endif %}
+                <button class="btn btn-primary-teal" type="submit">Save notification choices</button>
+            </form>
+        </div>
+    </div>
+</div>
+{% endblock %}

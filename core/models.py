@@ -1,6 +1,11 @@
 from datetime import date
+import uuid
+
 from django.contrib.auth.models import AbstractUser, BaseUserManager
 from django.db import models
+from django.db.models import F, Q
+
+from core.time_utils import india_now_naive, india_today
 
 
 class UserManager(BaseUserManager):
@@ -101,6 +106,143 @@ class Medicine(models.Model):
         return f'{self.medicine_name} ({self.dosage})'
 
 
+class InventoryBatch(models.Model):
+    FORM_CHOICES = [
+        ('tablet', 'Tablet'),
+        ('capsule', 'Capsule'),
+        ('syrup', 'Syrup'),
+        ('injection', 'Injection'),
+        ('drops', 'Drops'),
+        ('ointment', 'Ointment'),
+        ('inhaler', 'Inhaler'),
+        ('other', 'Other'),
+    ]
+    UNIT_CHOICES = [
+        ('tablets', 'Tablets'),
+        ('capsules', 'Capsules'),
+        ('ml', 'mL'),
+        ('bottles', 'Bottles'),
+        ('vials', 'Vials'),
+        ('ampoules', 'Ampoules'),
+        ('sachets', 'Sachets'),
+        ('units', 'Units'),
+        ('other', 'Other'),
+    ]
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='inventory_batches')
+    prescription = models.ForeignKey(
+        Prescription, on_delete=models.SET_NULL, null=True, blank=True, related_name='inventory_batches'
+    )
+    medicine_name = models.CharField(max_length=150)
+    generic_name = models.CharField(max_length=150, blank=True, default='')
+    batch_number = models.CharField(max_length=80, blank=True, default='')
+    medicine_form = models.CharField(max_length=20, choices=FORM_CHOICES, default='tablet')
+    quantity_purchased = models.DecimalField(max_digits=12, decimal_places=3, default=0)
+    current_quantity = models.DecimalField(max_digits=12, decimal_places=3, default=0)
+    unit = models.CharField(max_length=20, choices=UNIT_CHOICES, default='tablets')
+    purchase_date = models.DateField(default=date.today)
+    expiry_date = models.DateField(null=True, blank=True)
+    low_stock_threshold = models.DecimalField(max_digits=12, decimal_places=3, default=5)
+    notes = models.TextField(blank=True, default='')
+    creation_key = models.UUIDField(default=uuid.uuid4, editable=False)
+    is_archived = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['medicine_name', 'expiry_date', 'batch_number']
+        constraints = [
+            models.UniqueConstraint(fields=['user', 'creation_key'], name='inv_batch_create_key'),
+            models.CheckConstraint(condition=Q(quantity_purchased__gte=0), name='inv_batch_purchased_nonneg'),
+            models.CheckConstraint(condition=Q(current_quantity__gte=0), name='inv_batch_current_nonneg'),
+            models.CheckConstraint(condition=Q(low_stock_threshold__gte=0), name='inv_batch_threshold_nonneg'),
+            models.CheckConstraint(
+                condition=Q(expiry_date__isnull=True) | Q(expiry_date__gte=F('purchase_date')),
+                name='inv_batch_expiry_after_purchase',
+            ),
+        ]
+        indexes = [
+            models.Index(fields=['user', 'medicine_name'], name='inv_batch_user_name'),
+            models.Index(fields=['user', 'is_archived', 'expiry_date'], name='inv_batch_expiry_lookup'),
+        ]
+
+    def __str__(self):
+        return f'{self.medicine_name} ({self.batch_number or "unbatched"})'
+
+
+class InventoryTransaction(models.Model):
+    TYPE_CHOICES = [
+        ('purchase', 'Stock added'),
+        ('usage', 'Medicine used'),
+        ('adjustment_in', 'Manual increase'),
+        ('adjustment_out', 'Manual decrease'),
+    ]
+
+    batch = models.ForeignKey(InventoryBatch, on_delete=models.CASCADE, related_name='transactions')
+    transaction_type = models.CharField(max_length=20, choices=TYPE_CHOICES)
+    quantity = models.DecimalField(max_digits=12, decimal_places=3)
+    quantity_before = models.DecimalField(max_digits=12, decimal_places=3)
+    quantity_after = models.DecimalField(max_digits=12, decimal_places=3)
+    reason = models.CharField(max_length=240, blank=True, default='')
+    idempotency_key = models.UUIDField(default=uuid.uuid4)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at', '-id']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['batch', 'idempotency_key'],
+                name='inv_tx_idempotency_key',
+            ),
+            models.CheckConstraint(condition=Q(quantity__gt=0), name='inv_tx_quantity_positive'),
+            models.CheckConstraint(condition=Q(quantity_before__gte=0), name='inv_tx_before_nonneg'),
+            models.CheckConstraint(condition=Q(quantity_after__gte=0), name='inv_tx_after_nonneg'),
+            models.CheckConstraint(
+                condition=(
+                    Q(
+                        transaction_type__in=['purchase', 'adjustment_in'],
+                        quantity_after=F('quantity_before') + F('quantity'),
+                    )
+                    | Q(
+                        transaction_type__in=['usage', 'adjustment_out'],
+                        quantity_after=F('quantity_before') - F('quantity'),
+                    )
+                ),
+                name='inv_tx_quantity_consistent',
+            ),
+        ]
+        indexes = [models.Index(fields=['batch', '-created_at'], name='inv_tx_history_lookup')]
+
+    def __str__(self):
+        return f'{self.get_transaction_type_display()}: {self.quantity} ({self.batch})'
+
+
+class InventoryAlert(models.Model):
+    TYPE_CHOICES = [
+        ('low_stock', 'Low stock'),
+        ('expiring_7', 'Expiring within 7 days'),
+        ('expiring_30', 'Expiring within 30 days'),
+        ('expired', 'Expired'),
+    ]
+
+    batch = models.ForeignKey(InventoryBatch, on_delete=models.CASCADE, related_name='alerts')
+    alert_type = models.CharField(max_length=20, choices=TYPE_CHOICES)
+    message = models.CharField(max_length=255)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-updated_at']
+        constraints = [
+            models.UniqueConstraint(fields=['batch', 'alert_type'], name='inv_alert_batch_type'),
+        ]
+        indexes = [models.Index(fields=['batch', 'is_active'], name='inv_alert_active_lookup')]
+
+    def __str__(self):
+        return self.message
+
+
 class MedicineSchedule(models.Model):
     PERIOD_CHOICES = [
         ('morning', 'Morning'),
@@ -199,6 +341,160 @@ class UserSettings(models.Model):
 
     def __str__(self):
         return f'Settings for {self.user.email}'
+
+
+class MedicineReminder(models.Model):
+    FREQUENCY_CHOICES = [
+        ('daily', 'Daily'),
+        ('weekdays', 'Selected weekdays'),
+    ]
+    NOTIFICATION_CHOICES = [
+        ('sms', 'SMS'),
+        ('whatsapp', 'WhatsApp'),
+        ('both', 'SMS and WhatsApp'),
+    ]
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='medicine_reminders')
+    medicine_name = models.CharField(max_length=150)
+    dosage = models.CharField(max_length=80)
+    reminder_time = models.TimeField()
+    start_date = models.DateField(default=india_today)
+    end_date = models.DateField(null=True, blank=True)
+    frequency = models.CharField(max_length=12, choices=FREQUENCY_CHOICES, default='daily')
+    weekdays = models.JSONField(default=list, blank=True)
+    instructions = models.CharField(
+        max_length=40, choices=Medicine.FOOD_CHOICES, default='after_food'
+    )
+    notification_type = models.CharField(
+        max_length=12, choices=NOTIFICATION_CHOICES, default='sms'
+    )
+    is_paused = models.BooleanField(default=False)
+    is_deleted = models.BooleanField(default=False)
+    created_at = models.DateTimeField(default=india_now_naive)
+    updated_at = models.DateTimeField(default=india_now_naive)
+
+    class Meta:
+        ordering = ['reminder_time', 'medicine_name']
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(end_date__isnull=True) | Q(end_date__gte=F('start_date')),
+                name='rmd_end_after_start',
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=['user', 'is_paused', 'is_deleted', 'reminder_time'],
+                name='rmd_user_active_time',
+            ),
+            models.Index(fields=['user', 'start_date', 'end_date'], name='rmd_user_date_range'),
+        ]
+
+    def __str__(self):
+        return f'{self.medicine_name} at {self.reminder_time}'
+
+    @property
+    def weekdays_display(self):
+        labels = ('Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday')
+        return ', '.join(labels[day] for day in self.weekdays if isinstance(day, int) and 0 <= day < 7)
+
+
+class NotificationPreferences(models.Model):
+    user = models.OneToOneField(User, on_delete=models.CASCADE, related_name='notification_preferences')
+    phone_number = models.CharField(max_length=16, blank=True, default='')
+    phone_verified_at = models.DateTimeField(null=True, blank=True)
+    sms_enabled = models.BooleanField(default=False)
+    sms_consent_at = models.DateTimeField(null=True, blank=True)
+    sms_revoked_at = models.DateTimeField(null=True, blank=True)
+    whatsapp_enabled = models.BooleanField(default=False)
+    whatsapp_consent_at = models.DateTimeField(null=True, blank=True)
+    whatsapp_revoked_at = models.DateTimeField(null=True, blank=True)
+    updated_at = models.DateTimeField(default=india_now_naive)
+
+    def __str__(self):
+        return f'Notification preferences for {self.user.email}'
+
+
+class PhoneVerification(models.Model):
+    DELIVERY_CHOICES = [
+        ('pending', 'Pending'),
+        ('sent', 'Accepted by Twilio'),
+        ('delivered', 'Delivered'),
+        ('failed', 'Failed'),
+        ('unknown', 'Delivery outcome unknown'),
+        ('simulated', 'Simulated (test mode)'),
+    ]
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='phone_verifications')
+    phone_number = models.CharField(max_length=16)
+    code_hash = models.CharField(max_length=128, blank=True, default='')
+    expires_at = models.DateTimeField()
+    attempt_count = models.PositiveSmallIntegerField(default=0)
+    twilio_message_sid = models.CharField(max_length=40, blank=True, default='')
+    twilio_verification_sid = models.CharField(max_length=40, blank=True, default='')
+    delivery_status = models.CharField(max_length=12, choices=DELIVERY_CHOICES, default='pending')
+    delivery_error_code = models.CharField(max_length=30, blank=True, default='')
+    verified_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(default=india_now_naive)
+
+    class Meta:
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['user', '-created_at'], name='phoneverify_user_recent'),
+        ]
+
+    def __str__(self):
+        return f'Phone verification for user {self.user_id}'
+
+
+class ReminderNotificationLog(models.Model):
+    CHANNEL_CHOICES = [
+        ('sms', 'SMS'),
+        ('whatsapp', 'WhatsApp'),
+    ]
+    STATUS_CHOICES = [
+        ('sending', 'Sending'),
+        ('sent', 'Accepted by Twilio'),
+        ('delivered', 'Delivered'),
+        ('failed', 'Failed'),
+        ('skipped', 'Skipped'),
+        ('simulated', 'Simulated (test mode)'),
+        ('unknown', 'Delivery outcome unknown'),
+    ]
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='reminder_notification_logs')
+    reminder = models.ForeignKey(
+        MedicineReminder, on_delete=models.SET_NULL, null=True, blank=True, related_name='notification_logs'
+    )
+    medicine_name = models.CharField(max_length=150)
+    dosage = models.CharField(max_length=80)
+    occurrence_at = models.DateTimeField()
+    channel = models.CharField(max_length=12, choices=CHANNEL_CHOICES)
+    attempt_number = models.PositiveSmallIntegerField(default=1)
+    status = models.CharField(max_length=12, choices=STATUS_CHOICES, default='sending')
+    retryable = models.BooleanField(default=False)
+    twilio_message_sid = models.CharField(max_length=40, null=True, blank=True, unique=True)
+    provider_status = models.CharField(max_length=30, blank=True, default='')
+    error_code = models.CharField(max_length=30, blank=True, default='')
+    error_message = models.CharField(max_length=255, blank=True, default='')
+    attempted_at = models.DateTimeField(default=india_now_naive)
+    updated_at = models.DateTimeField(default=india_now_naive)
+
+    class Meta:
+        ordering = ['-occurrence_at', '-attempt_number']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['reminder', 'occurrence_at', 'channel', 'attempt_number'],
+                name='uq_rmd_occ_channel_try',
+            ),
+            models.CheckConstraint(condition=Q(attempt_number__gte=1), name='rmd_log_try_positive'),
+        ]
+        indexes = [
+            models.Index(fields=['user', '-attempted_at'], name='rmdlog_user_recent'),
+            models.Index(fields=['reminder', 'occurrence_at', 'channel'], name='rmdlog_occurrence'),
+        ]
+
+    def __str__(self):
+        return f'{self.channel} {self.status} for {self.medicine_name}'
 
 
 class Workspace(models.Model):

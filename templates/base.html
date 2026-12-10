@@ -38,6 +38,8 @@
                     </ul>
                 </div>
             {% endif %}
+            <a class="nav-link" href="{% url 'automatic_reminders' %}"><i class="bi bi-chat-dots me-1"></i>SMS reminders</a>
+            <a class="nav-link" href="{% url 'inventory_index' %}"><i class="bi bi-box-seam me-1"></i>Stock</a>
             <a class="nav-link" href="{% url 'caregivers_index' %}"><i class="bi bi-people me-1"></i>{{ t.nav_caregivers }}</a>
             <a class="nav-link" href="{% url 'notifications' %}">
                 <i class="bi bi-bell me-1"></i>

@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}{% if is_create %}Add Stock Batch{% else %}Edit Stock Batch{% endif %} - {{ t.app_name }}{% endblock %}
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-xl-9">
+        <div class="card-clean p-4 p-md-5">
+            <div class="mb-4">
+                <h2 class="fw-bold mb-1">
+                    <i class="bi bi-box-seam me-2"></i>{% if is_create %}Add medicine stock{% else %}Edit batch details{% endif %}
+                </h2>
+                {% if prescription %}
+                    <p class="text-muted mb-0">Prefilled from prescription {{ prescription.original_filename }}. Confirm the medicine and purchased stock details before saving.</p>
+                {% else %}
+                    <p class="text-muted mb-0">Each batch is tracked separately so expiry and quantity stay accurate.</p>
+                {% endif %}
+            </div>
+            {% if form.non_field_errors %}
+                <div class="alert alert-danger">{{ form.non_field_errors }}</div>
+            {% endif %}
+            <form method="post" novalidate>
+                {% csrf_token %}
+                {% for hidden in form.hidden_fields %}{{ hidden }}{% endfor %}
+                <div class="row g-3">
+                    {% for field in form.visible_fields %}
+                        <div class="{% if field.name == 'notes' %}col-12{% else %}col-md-6{% endif %}">
+                            <label class="form-label fw-semibold" for="{{ field.id_for_label }}">{{ field.label }}{% if field.field.required %} *{% endif %}</label>
+                            {{ field }}
+                            {% if field.help_text %}<div class="form-text">{{ field.help_text }}</div>{% endif %}
+                            {% for error in field.errors %}<div class="text-danger small mt-1">{{ error }}</div>{% endfor %}
+                        </div>
+                    {% endfor %}
+                </div>
+                {% if not is_create %}
+                    <div class="alert alert-info mt-3 mb-0">
+                        Current stock: <strong>{{ batch.current_quantity|floatformat:-3 }} {{ batch.get_unit_display }}</strong>.
+                        Use the batch history page to add, use, or adjust stock so every change is recorded.
+                    </div>
+                {% endif %}
+                <div class="d-flex flex-wrap gap-2 mt-4">
+                    <button type="submit" class="btn btn-primary-teal btn-elder-lg">{% if is_create %}Save confirmed stock{% else %}Save details{% endif %}</button>
+                    {% if batch %}
+                        <a href="{% url 'inventory_detail' batch.id %}" class="btn btn-outline-secondary btn-elder-lg">Cancel</a>
+                    {% else %}
+                        <a href="{% url 'inventory_index' %}" class="btn btn-outline-secondary btn-elder-lg">Cancel</a>
+                    {% endif %}
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+{% endblock %}

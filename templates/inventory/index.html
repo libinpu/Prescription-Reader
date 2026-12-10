@@ -1,0 +1,129 @@
+{% extends "base.html" %}
+{% block title %}Medicine Inventory - {{ t.app_name }}{% endblock %}
+{% block content %}
+<div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3 mb-4">
+    <div>
+        <h2 class="fw-bold mb-1"><i class="bi bi-box-seam me-2"></i>Medicine Inventory</h2>
+        <p class="text-muted mb-0">Track purchased batches, remaining quantities, and expiry dates.</p>
+    </div>
+    <a href="{% url 'inventory_add' %}" class="btn btn-primary-teal btn-elder-lg">
+        <i class="bi bi-plus-circle me-2"></i>Add stock batch
+    </a>
+</div>
+
+<div class="row g-3 mb-4">
+    <div class="col-6 col-lg-3"><div class="card-clean p-3 h-100"><div class="small text-muted">Medicines</div><div class="fs-3 fw-bold">{{ inventory_total_medicines }}</div></div></div>
+    <div class="col-6 col-lg-3"><div class="card-clean p-3 h-100"><div class="small text-muted">Available batches</div><div class="fs-3 fw-bold">{{ inventory_available_batches }}</div></div></div>
+    <div class="col-6 col-lg-3"><div class="card-clean p-3 h-100"><div class="small text-muted">Low stock</div><div class="fs-3 fw-bold text-warning">{{ inventory_low_stock_count }}</div></div></div>
+    <div class="col-6 col-lg-3"><div class="card-clean p-3 h-100"><div class="small text-muted">Expiring / expired</div><div class="fs-3 fw-bold"><span class="text-warning">{{ inventory_expiring_soon_count }}</span> / <span class="text-danger">{{ inventory_expired_count }}</span></div></div></div>
+</div>
+
+{% if alerts %}
+<div class="card-clean p-3 mb-4">
+    <h5 class="fw-bold mb-3"><i class="bi bi-bell me-2"></i>Active stock notifications</h5>
+    <div class="d-grid gap-2">
+        {% for alert in alerts %}
+            <div class="alert {% if alert.alert_type == 'expired' %}alert-danger{% else %}alert-warning{% endif %} py-2 mb-0">
+                {{ alert.message }}
+            </div>
+        {% endfor %}
+    </div>
+</div>
+{% endif %}
+
+<div class="card-clean p-3 p-md-4">
+    <form method="get" class="row g-2 align-items-end mb-3">
+        <div class="col-md-6">
+            <label for="inventorySearch" class="form-label fw-semibold">Search name, generic, or batch</label>
+            <input id="inventorySearch" type="search" name="q" value="{{ search }}" class="form-control" maxlength="100" placeholder="Search inventory">
+        </div>
+        <div class="col-md-4">
+            <label for="inventoryStatus" class="form-label fw-semibold">Filter</label>
+            <select id="inventoryStatus" name="status" class="form-select">
+                <option value="" {% if not status %}selected{% endif %}>All active batches</option>
+                <option value="available" {% if status == 'available' %}selected{% endif %}>Available</option>
+                <option value="low_stock" {% if status == 'low_stock' %}selected{% endif %}>Low stock</option>
+                <option value="expiring_7" {% if status == 'expiring_7' %}selected{% endif %}>Expiring within 7 days</option>
+                <option value="expiring_30" {% if status == 'expiring_30' %}selected{% endif %}>Expiring within 30 days (includes 7-day)</option>
+                <option value="expired" {% if status == 'expired' %}selected{% endif %}>Expired stock</option>
+                <option value="valid" {% if status == 'valid' %}selected{% endif %}>Valid (more than 30 days)</option>
+                <option value="expiry_unknown" {% if status == 'expiry_unknown' %}selected{% endif %}>Expiry not recorded</option>
+                <option value="archived" {% if status == 'archived' %}selected{% endif %}>Archived (history retained)</option>
+            </select>
+        </div>
+        <div class="col-md-2 d-flex gap-2">
+            <button type="submit" class="btn btn-outline-primary flex-grow-1">Apply</button>
+            <a href="{% url 'inventory_index' %}" class="btn btn-outline-secondary">Reset</a>
+        </div>
+    </form>
+
+    {% if rows %}
+        <div class="table-responsive">
+            <table class="table table-hover align-middle">
+                <thead>
+                    <tr>
+                        <th>Medicine / batch</th>
+                        <th>Form</th>
+                        <th>Available</th>
+                        <th>Expiry</th>
+                        <th>Status</th>
+                        <th>Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for row in rows %}
+                    <tr>
+                        <td>
+                            <a class="fw-bold text-decoration-none" href="{% url 'inventory_detail' row.batch.id %}">{{ row.batch.medicine_name }}</a>
+                            {% if row.batch.generic_name %}<div class="small text-muted">{{ row.batch.generic_name }}</div>{% endif %}
+                            <div class="small text-muted">{% if row.batch.batch_number %}Batch {{ row.batch.batch_number }}{% else %}No batch number{% endif %}</div>
+                        </td>
+                        <td>{{ row.batch.get_medicine_form_display }}</td>
+                        <td>{{ row.batch.current_quantity|floatformat:-3 }} {{ row.batch.get_unit_display }}</td>
+                        <td>{% if row.batch.expiry_date %}{{ row.batch.expiry_date|date:"M d, Y" }}{% else %}<span class="text-muted">Not recorded</span>{% endif %}</td>
+                        <td>
+                            {% if row.can_use %}<span class="badge bg-success">Available</span>{% endif %}
+                            {% if row.batch.is_archived %}<span class="badge bg-secondary">Archived</span>
+                            {% elif row.expiry_status == 'expired' %}<span class="badge bg-danger">Expired</span>
+                            {% elif row.expiry_status == 'expiring_7' %}<span class="badge bg-danger">Expires within 7 days</span>
+                            {% elif row.expiry_status == 'expiring_30' %}<span class="badge bg-warning text-dark">Expires within 30 days</span>
+                            {% elif row.expiry_status == 'unknown' %}<span class="badge bg-secondary">Expiry unknown</span>
+                            {% else %}<span class="badge bg-success">Valid</span>{% endif %}
+                            {% if row.low_stock %}<div><span class="badge bg-warning text-dark mt-1">Low stock</span></div>{% endif %}
+                            {% if not row.batch.is_archived and row.batch.current_quantity == 0 %}<div><span class="badge bg-secondary mt-1">Out of stock</span></div>{% endif %}
+                        </td>
+                        <td class="text-nowrap">
+                            <a href="{% url 'inventory_detail' row.batch.id %}" class="btn btn-sm btn-outline-primary">History</a>
+                            {% if not row.batch.is_archived %}
+                                <a href="{% url 'inventory_edit' row.batch.id %}" class="btn btn-sm btn-outline-secondary">Edit</a>
+                                <form method="post" action="{% url 'inventory_delete' row.batch.id %}" class="d-inline" onsubmit="return confirm('Archive this batch and retain its transaction history?');">
+                                    {% csrf_token %}
+                                    <button type="submit" class="btn btn-sm btn-outline-danger">Delete</button>
+                                </form>
+                            {% endif %}
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% if page_obj.has_other_pages %}
+            <nav aria-label="Inventory pages" class="d-flex justify-content-between">
+                {% if page_obj.has_previous %}
+                    <a class="btn btn-sm btn-outline-primary" href="?q={{ search|urlencode }}&amp;status={{ status|urlencode }}&amp;page={{ page_obj.previous_page_number }}">Previous</a>
+                {% else %}<span></span>{% endif %}
+                <span class="text-muted small">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span>
+                {% if page_obj.has_next %}
+                    <a class="btn btn-sm btn-outline-primary" href="?q={{ search|urlencode }}&amp;status={{ status|urlencode }}&amp;page={{ page_obj.next_page_number }}">Next</a>
+                {% else %}<span></span>{% endif %}
+            </nav>
+        {% endif %}
+    {% else %}
+        <div class="text-center py-5">
+            <i class="bi bi-box-seam fs-1 text-muted"></i>
+            <p class="text-muted mt-2 mb-3">No medicine batches match this view.</p>
+            {% if status != 'archived' %}<a href="{% url 'inventory_add' %}" class="btn btn-primary-teal">Add your first stock batch</a>{% endif %}
+        </div>
+    {% endif %}
+</div>
+{% endblock %}

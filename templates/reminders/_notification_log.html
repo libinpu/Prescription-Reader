@@ -1,0 +1,19 @@
+{% if logs %}
+    <div class="list-group list-group-flush">
+    {% for log in logs %}
+        <div class="list-group-item px-0">
+            <div class="d-flex justify-content-between align-items-start gap-2">
+                <div>
+                    <div class="fw-semibold">{{ log.medicine_name }} · {{ log.dosage }}</div>
+                    <div class="small text-muted">{{ log.occurrence_at|date:"M j, Y" }} · {{ log.occurrence_at|time:"g:i A" }} · attempt {{ log.attempt_number }}</div>
+                    {% if log.twilio_message_sid %}<div class="small text-muted">SID: {{ log.twilio_message_sid }}</div>{% endif %}
+                    {% if log.error_message %}<div class="small text-danger">{{ log.error_message }}{% if log.error_code %} ({{ log.error_code }}){% endif %}</div>{% endif %}
+                </div>
+                <span class="badge {% if log.status == 'delivered' %}text-bg-success{% elif log.status == 'sent' %}text-bg-primary{% elif log.status == 'failed' or log.status == 'unknown' %}text-bg-danger{% elif log.status == 'simulated' %}text-bg-warning{% else %}text-bg-secondary{% endif %}">{{ log.get_status_display }}</span>
+            </div>
+        </div>
+    {% endfor %}
+    </div>
+{% else %}
+    <p class="text-muted mb-0">No notification attempts yet.</p>
+{% endif %}

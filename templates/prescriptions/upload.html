@@ -15,17 +15,22 @@
                 </div>
             {% endif %}
             <p class="text-muted">Upload a clear photo of your prescription (JPG, PNG, WEBP, BMP, TIFF, max 10 MB). On mobile devices you can capture directly from your camera.</p>
-            <form method="POST" enctype="multipart/form-data">
+            <form id="prescriptionUploadForm" method="POST" enctype="multipart/form-data">
                 {% csrf_token %}
                 <div class="mb-3">
                     <label for="rxInput" class="form-label fw-semibold">Prescription Image</label>
                     <input type="file" name="prescription_image" id="rxInput" class="form-control" accept="image/*" capture="environment" required>
                 </div>
+                <div id="uploadError" class="alert alert-danger py-2 d-none" role="alert"></div>
                 <div id="previewWrapper" class="mb-3 d-none">
                     <img id="rxPreview" src="#" alt="Preview" class="img-fluid rounded border" style="max-height: 280px;">
                 </div>
+                <div id="uploadProgress" class="alert alert-info py-2 d-none" role="status" aria-live="polite">
+                    <span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>
+                    Uploading and extracting text. This may take a little while.
+                </div>
                 <div class="d-flex flex-wrap gap-2">
-                    <button type="submit" class="btn btn-primary-teal btn-elder-lg">{{ t.upload }}</button>
+                    <button id="uploadSubmit" type="submit" class="btn btn-primary-teal btn-elder-lg">{{ t.upload }}</button>
                     <a href="{% url 'medicines_add' %}" class="btn btn-outline-secondary btn-elder-lg">Manual Entry</a>
                 </div>
             </form>
@@ -59,15 +64,41 @@
 {% endblock %}
 {% block scripts %}
 <script>
-document.getElementById('rxInput').addEventListener('change', function (e) {
-    const file = e.target.files[0];
+const uploadForm = document.getElementById('prescriptionUploadForm');
+const uploadInput = document.getElementById('rxInput');
+const uploadError = document.getElementById('uploadError');
+const maxUploadSize = 10 * 1024 * 1024;
+
+uploadInput.addEventListener('change', function () {
+    const file = uploadInput.files[0];
+    uploadError.classList.add('d-none');
     if (!file) return;
+    if (file.size > maxUploadSize) {
+        uploadInput.value = '';
+        uploadError.textContent = 'Prescription images must be 10 MB or smaller.';
+        uploadError.classList.remove('d-none');
+        document.getElementById('previewWrapper').classList.add('d-none');
+        return;
+    }
     const reader = new FileReader();
     reader.onload = function (ev) {
         document.getElementById('rxPreview').src = ev.target.result;
         document.getElementById('previewWrapper').classList.remove('d-none');
     };
     reader.readAsDataURL(file);
+});
+
+uploadForm.addEventListener('submit', function (event) {
+    const file = uploadInput.files[0];
+    if (file && file.size > maxUploadSize) {
+        event.preventDefault();
+        uploadError.textContent = 'Prescription images must be 10 MB or smaller.';
+        uploadError.classList.remove('d-none');
+        return;
+    }
+    document.getElementById('uploadProgress').classList.remove('d-none');
+    const submitButton = document.getElementById('uploadSubmit');
+    submitButton.disabled = true;
 });
 </script>
 {% endblock %}

@@ -1,3 +1,4 @@
+import logging
 import os
 import secrets
 import shutil
@@ -13,6 +14,7 @@ from django.core.paginator import Paginator
 from django.http import FileResponse, Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
+from PIL import Image, UnidentifiedImageError
 
 from core.forms import LoginForm, RegistrationForm
 from core.models import (
@@ -25,8 +27,15 @@ from core.models import (
     User,
     UserSettings,
 )
-from core.ocr_service import check_tesseract_status, extract_text_from_image, parse_prescription_text
+from core.ocr_service import (
+    MAX_OCR_IMAGE_PIXELS,
+    check_tesseract_status,
+    extract_text_from_image,
+    parse_prescription_text,
+)
 from core.scheduler import ensure_daily_dose_records, notify_caregivers
+
+logger = logging.getLogger(__name__)
 
 
 def _parse_date(value: str, default=None):
@@ -244,6 +253,27 @@ def prescription_upload(request):
             messages.error(request, 'Unsupported file type. Please upload JPG, JPEG, PNG, WEBP, BMP, or TIFF.')
             return redirect('prescription_upload')
 
+        if uploaded.size > settings.MAX_PRESCRIPTION_UPLOAD_SIZE:
+            messages.error(request, 'Prescription images must be 10 MB or smaller.')
+            return redirect('prescription_upload')
+
+        try:
+            with Image.open(uploaded) as image:
+                width, height = image.size
+                image.verify()
+        except (Image.DecompressionBombError, OSError, UnidentifiedImageError, ValueError):
+            messages.error(request, 'The uploaded file is not a valid, readable image.')
+            return redirect('prescription_upload')
+        finally:
+            uploaded.seek(0)
+
+        if width < 50 or height < 50:
+            messages.error(request, 'The image is too small to read. Please upload a clearer photo.')
+            return redirect('prescription_upload')
+        if width * height > MAX_OCR_IMAGE_PIXELS:
+            messages.error(request, 'Image resolution is too large to process. Please upload an image with fewer pixels.')
+            return redirect('prescription_upload')
+
         rx = Prescription.objects.create(
             user=request.user,
             image=uploaded,
@@ -251,15 +281,23 @@ def prescription_upload(request):
             processing_status='pending',
         )
         crop_dir = os.path.join(settings.MEDIA_ROOT, 'prescriptions', 'crops')
-        with tempfile.TemporaryDirectory() as temp_dir:
-            local_image_path = Path(temp_dir, f'prescription{Path(rx.image.name).suffix}')
-            with rx.image.open('rb') as stored_image, local_image_path.open('wb') as local_image:
-                shutil.copyfileobj(stored_image, local_image)
-            ocr_result = extract_text_from_image(
-                str(local_image_path),
-                settings.TESSERACT_CMD,
-                crop_dir=crop_dir,
-            )
+        try:
+            with tempfile.TemporaryDirectory() as temp_dir:
+                local_image_path = Path(temp_dir, f'prescription{Path(rx.image.name).suffix}')
+                with rx.image.open('rb') as stored_image, local_image_path.open('wb') as local_image:
+                    shutil.copyfileobj(stored_image, local_image)
+                ocr_result = extract_text_from_image(
+                    str(local_image_path),
+                    settings.TESSERACT_CMD,
+                    crop_dir=crop_dir,
+                )
+        except Exception as exc:
+            logger.exception('Prescription OCR pipeline failed (exception_type=%s)', type(exc).__name__)
+            ocr_result = {
+                'success': False,
+                'text': '',
+                'error': 'We could not process this prescription image. Please try another photo or enter medicines manually.',
+            }
         rx.extracted_text = ocr_result.get('text') or ''
         rx.processing_status = 'processed' if ocr_result['success'] else 'failed'
         rx.save(update_fields=['extracted_text', 'processing_status'])
@@ -275,7 +313,7 @@ def prescription_upload(request):
         if ocr_result.get('warning'):
             messages.warning(request, ocr_result['warning'])
         if not ocr_result['success']:
-            messages.warning(request, ocr_result['error'])
+            messages.error(request, ocr_result.get('error') or 'OCR could not read this image. You can enter medicines manually.')
         else:
             messages.success(request, 'Prescription uploaded and text extracted. Please verify the details below.')
         return redirect('prescription_result', rx_id=rx.id)

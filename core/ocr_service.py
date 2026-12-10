@@ -1,7 +1,10 @@
+import logging
 import os
 import re
 import shutil
 import subprocess
+import tempfile
+import threading
 import uuid
 from typing import Dict, List, Optional, Tuple
 
@@ -9,6 +12,14 @@ import cv2
 import numpy as np
 import pytesseract
 from PIL import Image, ImageOps
+
+logger = logging.getLogger(__name__)
+
+MAX_OCR_IMAGE_PIXELS = 24_000_000
+MAX_OCR_IMAGE_DIMENSION = 2400
+MAX_RAPIDOCR_IMAGE_DIMENSION = 2200
+_rapidocr_engine = None
+_rapidocr_engine_lock = threading.Lock()
 
 pytesseract.pytesseract.tesseract_cmd = os.getenv(
     'TESSERACT_CMD',
@@ -63,7 +74,7 @@ def check_tesseract_status(tesseract_cmd: Optional[str] = None) -> Dict:
         version = str(pytesseract.get_tesseract_version())
         langs = pytesseract.get_languages(config='')
         test_img = Image.new('RGB', (120, 40), color='white')
-        pytesseract.image_to_string(test_img, config='--oem 3 --psm 6')
+        pytesseract.image_to_string(test_img, config='--oem 3 --psm 6', timeout=5)
         return {
             'available': True,
             'path': info,
@@ -84,7 +95,9 @@ def check_tesseract_status(tesseract_cmd: Optional[str] = None) -> Dict:
 def check_handwriting_engine_status() -> Dict:
     """Check if local neural handwriting OCR (RapidOCR / ONNXRuntime) is available and permitted."""
     try:
-        from rapidocr_onnxruntime import RapidOCR  # noqa: F401
+        from rapidocr_onnxruntime import RapidOCR
+        if not callable(RapidOCR):
+            raise ImportError('RapidOCR engine is not callable.')
         return {
             'available': True,
             'provider': 'RapidOCR (ONNXRuntime)',
@@ -100,7 +113,7 @@ def check_handwriting_engine_status() -> Dict:
 
 def _deskew(gray: np.ndarray) -> np.ndarray:
     """Deskew a grayscale image if a clear text angle is detected."""
-    coords = np.column_stack(np.where(gray < 200))
+    coords = np.column_stack(np.where(gray[::4, ::4] < 200))
     if len(coords) < 50:
         return gray
     angle = cv2.minAreaRect(coords)[-1]
@@ -123,24 +136,33 @@ def preprocess_image_variants(image_path: str) -> Tuple[List[Tuple[str, np.ndarr
     """
     try:
         with Image.open(image_path) as pil_img:
-            pil_img = ImageOps.exif_transpose(pil_img).convert('RGB')
+            if pil_img.width * pil_img.height > MAX_OCR_IMAGE_PIXELS:
+                return [], 'Image resolution is too large to process. Please upload an image with fewer pixels.'
+            pil_img = ImageOps.exif_transpose(pil_img)
+            pil_img.thumbnail((MAX_OCR_IMAGE_DIMENSION, MAX_OCR_IMAGE_DIMENSION), Image.Resampling.LANCZOS)
+            pil_img = pil_img.convert('RGB')
             img = cv2.cvtColor(np.array(pil_img), cv2.COLOR_RGB2BGR)
-    except Exception:
+    except (OSError, ValueError):
         img = cv2.imread(image_path)
 
     if img is None:
         return [], 'Unable to read image file. Please upload a valid JPG or PNG image.'
 
     height, width = img.shape[:2]
+    if width * height > MAX_OCR_IMAGE_PIXELS:
+        return [], 'Image resolution is too large to process. Please upload an image with fewer pixels.'
     if width < 50 or height < 50:
         return [], 'Image resolution is too small to read. Please upload a clearer photo.'
 
-    if width < 1000:
-        scale = 1000.0 / width
-        img = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
-    elif width > 3000:
-        scale = 3000.0 / width
+    if max(width, height) > MAX_OCR_IMAGE_DIMENSION:
+        scale = MAX_OCR_IMAGE_DIMENSION / max(width, height)
         img = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+        height, width = img.shape[:2]
+
+    if width < 1000:
+        scale = min(1000.0 / width, MAX_OCR_IMAGE_DIMENSION / max(width, height))
+        if scale > 1:
+            img = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
 
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
     lap_var = cv2.Laplacian(gray, cv2.CV_64F).var()
@@ -177,6 +199,8 @@ def run_handwriting_ocr(image_path: str) -> Dict:
     Run local neural handwriting/scene OCR (RapidOCR) when available.
     Returns line-level text, bounding boxes, and confidence scores.
     """
+    global _rapidocr_engine
+
     status = check_handwriting_engine_status()
     if not status['available']:
         return {
@@ -188,9 +212,28 @@ def run_handwriting_ocr(image_path: str) -> Dict:
         }
 
     try:
-        from rapidocr_onnxruntime import RapidOCR
-        engine = RapidOCR()
-        result, _ = engine(image_path)
+        with Image.open(image_path) as source:
+            original_width, original_height = source.size
+            if original_width * original_height > MAX_OCR_IMAGE_PIXELS:
+                return {
+                    'available': False,
+                    'provider': status['provider'],
+                    'text': '',
+                    'lines': [],
+                    'error': 'Image resolution is too large to process.',
+                }
+            image = source.convert('RGB')
+            image.thumbnail((MAX_RAPIDOCR_IMAGE_DIMENSION, MAX_RAPIDOCR_IMAGE_DIMENSION), Image.Resampling.LANCZOS)
+            scale_x = original_width / image.width
+            scale_y = original_height / image.height
+            with tempfile.TemporaryDirectory() as temp_dir:
+                resized_path = os.path.join(temp_dir, 'ocr_input.png')
+                image.save(resized_path, format='PNG')
+                with _rapidocr_engine_lock:
+                    if _rapidocr_engine is None:
+                        from rapidocr_onnxruntime import RapidOCR
+                        _rapidocr_engine = RapidOCR()
+                    result, _ = _rapidocr_engine(resized_path)
         if not result:
             return {
                 'available': True,
@@ -206,7 +249,7 @@ def run_handwriting_ocr(image_path: str) -> Dict:
                 lines.append({
                     'text': text,
                     'confidence': round(conf * 100.0, 1),
-                    'box': box,
+                    'box': [[float(point[0]) * scale_x, float(point[1]) * scale_y] for point in box],
                 })
         full_text = '\n'.join(l['text'] for l in lines)
         return {
@@ -217,18 +260,24 @@ def run_handwriting_ocr(image_path: str) -> Dict:
             'error': None,
         }
     except Exception as exc:
+        logger.exception('RapidOCR failed (exception_type=%s)', type(exc).__name__)
         return {
             'available': False,
             'provider': status['provider'],
             'text': '',
             'lines': [],
-            'error': str(exc),
+            'error': 'Handwriting OCR could not process this image.',
         }
 
 
-def crop_line_from_box(image_path: str, box: List[List[float]], crop_dir: str) -> Optional[str]:
+def crop_line_from_box(
+    image_path: str,
+    box: List[List[float]],
+    crop_dir: str,
+    image: Optional[np.ndarray] = None,
+) -> Optional[str]:
     """Crop a single detected line from the original image and save it for verification UI."""
-    img = cv2.imread(image_path)
+    img = image if image is not None else cv2.imread(image_path)
     if img is None or not box:
         return None
     xs = [int(pt[0]) for pt in box]
@@ -296,10 +345,24 @@ def extract_text_from_image(image_path: str, tesseract_cmd: Optional[str] = None
                 'line_crops': [],
             }
 
+        tesseract_errors = []
         try:
             for name, img_var in variants:
                 pil_img = Image.fromarray(img_var)
-                text = pytesseract.image_to_string(pil_img, config='--oem 3 --psm 6').strip()
+                try:
+                    text = pytesseract.image_to_string(
+                        pil_img,
+                        config='--oem 3 --psm 6',
+                        timeout=20,
+                    ).strip()
+                except Exception as exc:
+                    tesseract_errors.append(type(exc).__name__)
+                    logger.exception(
+                        'Tesseract failed for an OCR variant (variant=%s, exception_type=%s)',
+                        name,
+                        type(exc).__name__,
+                    )
+                    continue
                 if not text:
                     continue
                 alnum_count = sum(1 for c in text if c.isalnum())
@@ -309,20 +372,35 @@ def extract_text_from_image(image_path: str, tesseract_cmd: Optional[str] = None
                     tesseract_text = text
                     best_variant = name
         except Exception as exc:
-            if not hw_res['available']:
-                return {
-                    'success': False,
-                    'text': '',
-                    'tesseract_text': '',
-                    'handwriting_text': '',
-                    'error': f'OCR processing error: {str(exc)}',
-                    'warning': warning,
-                    'tesseract_missing': False,
-                    'quality_indicator': 'error',
-                    'psm_used': None,
-                    'providers': [],
-                    'line_crops': [],
-                }
+            logger.exception('Image preprocessing failed (exception_type=%s)', type(exc).__name__)
+            return {
+                'success': False,
+                'text': '',
+                'tesseract_text': '',
+                'handwriting_text': '',
+                'error': 'Image processing failed. Please try another image or enter medicines manually.',
+                'warning': warning,
+                'tesseract_missing': False,
+                'quality_indicator': 'error',
+                'psm_used': None,
+                'providers': [],
+                'line_crops': [],
+            }
+
+        if not tesseract_text and tesseract_errors and not hw_res['text']:
+            return {
+                'success': False,
+                'text': '',
+                'tesseract_text': '',
+                'handwriting_text': '',
+                'error': 'OCR processing could not complete. Please try another image or enter medicines manually.',
+                'warning': warning,
+                'tesseract_missing': False,
+                'quality_indicator': 'error',
+                'psm_used': None,
+                'providers': [],
+                'line_crops': [],
+            }
 
     # Prefer handwriting OCR text when available & non-empty, while keeping Tesseract text
     hw_text = hw_res.get('text', '')
@@ -351,7 +429,7 @@ def extract_text_from_image(image_path: str, tesseract_cmd: Optional[str] = None
         img_orig = cv2.imread(image_path) if crop_dir or trocr_ready else None
 
         for line_info in hw_res['lines']:
-            fname = crop_line_from_box(image_path, line_info.get('box', []), crop_dir) if crop_dir else None
+            fname = crop_line_from_box(image_path, line_info.get('box', []), crop_dir, img_orig) if crop_dir else None
             trocr_line_text = ''
             if trocr_ready and img_orig is not None and line_info.get('box'):
                 xs = [int(pt[0]) for pt in line_info['box']]

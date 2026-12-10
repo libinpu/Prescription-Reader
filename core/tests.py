@@ -1,12 +1,16 @@
 import io
+import re
 from datetime import date
+from unittest.mock import patch
+
+from django.conf import settings
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import TestCase, override_settings
+from django.test import Client, TestCase, override_settings
 from django.urls import reverse
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 
 from core.models import CaregiverLink, DoseRecord, Medicine, Prescription, User
-from core.ocr_service import parse_prescription_text
+from core.ocr_service import check_tesseract_status, parse_prescription_text
 from core.scheduler import ensure_daily_dose_records
 
 
@@ -60,6 +64,67 @@ class MediCareDjangoTests(TestCase):
         resp = self.client.post(reverse('logout'), follow=True)
         self.assertContains(resp, 'You have been logged out')
 
+    @override_settings(
+        DEBUG=False,
+        ALLOWED_HOSTS=['prescription-reader-xtma.onrender.com'],
+        CSRF_TRUSTED_ORIGINS=['https://prescription-reader-xtma.onrender.com'],
+        SECURE_PROXY_SSL_HEADER=('HTTP_X_FORWARDED_PROTO', 'https'),
+        SECURE_SSL_REDIRECT=True,
+        CSRF_COOKIE_SECURE=True,
+        CSRF_COOKIE_SAMESITE='Lax',
+        SESSION_COOKIE_SECURE=True,
+        SESSION_COOKIE_SAMESITE='Lax',
+    )
+    def test_render_https_login_csrf_cookie_and_post(self):
+        User.objects.create_user(
+            email='render-login@example.com',
+            name='Render Login User',
+            phone='9876543217',
+            password='secret123',
+        )
+        client = Client(enforce_csrf_checks=True)
+        host = 'prescription-reader-xtma.onrender.com'
+        origin = f'https://{host}'
+
+        response = client.get(
+            reverse('login'),
+            secure=True,
+            HTTP_HOST=host,
+            HTTP_X_FORWARDED_PROTO='https',
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('csrftoken', response.cookies)
+        self.assertTrue(response.cookies['csrftoken']['secure'])
+        self.assertEqual(response.cookies['csrftoken']['samesite'], 'Lax')
+        token_match = re.search(rb'name="csrfmiddlewaretoken" value="([^"]+)"', response.content)
+        self.assertIsNotNone(token_match)
+
+        response = client.post(
+            reverse('login'),
+            {'email': 'render-login@example.com', 'password': 'secret123', 'csrfmiddlewaretoken': 'invalid'},
+            secure=True,
+            HTTP_HOST=host,
+            HTTP_ORIGIN=origin,
+            HTTP_X_FORWARDED_PROTO='https',
+        )
+        self.assertEqual(response.status_code, 403)
+
+        response = client.post(
+            reverse('login'),
+            {
+                'email': 'render-login@example.com',
+                'password': 'secret123',
+                'csrfmiddlewaretoken': token_match.group(1).decode(),
+            },
+            secure=True,
+            HTTP_HOST=host,
+            HTTP_ORIGIN=origin,
+            HTTP_X_FORWARDED_PROTO='https',
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(response.cookies['sessionid']['secure'])
+        self.assertEqual(response.cookies['sessionid']['samesite'], 'Lax')
+
     @override_settings(STORAGES={
         'default': {'BACKEND': 'django.core.files.storage.InMemoryStorage'},
         'staticfiles': {'BACKEND': 'whitenoise.storage.CompressedManifestStaticFilesStorage'},
@@ -71,6 +136,10 @@ class MediCareDjangoTests(TestCase):
         bad_file = SimpleUploadedFile('malware.exe', b'not an image', content_type='application/octet-stream')
         resp = self.client.post(reverse('prescription_upload'), {'prescription_image': bad_file}, follow=True)
         self.assertContains(resp, 'Unsupported file type')
+
+        invalid_image = SimpleUploadedFile('not_an_image.png', b'not an image', content_type='image/png')
+        resp = self.client.post(reverse('prescription_upload'), {'prescription_image': invalid_image}, follow=True)
+        self.assertContains(resp, 'not a valid, readable image')
 
         img_bytes = io.BytesIO()
         Image.new('RGB', (200, 100), color='white').save(img_bytes, format='PNG')
@@ -102,6 +171,76 @@ class MediCareDjangoTests(TestCase):
         self.assertFalse(candidates[0]['afternoon'])
         self.assertTrue(candidates[0]['night'])
         self.assertEqual(candidates[1]['food_instruction'], 'before_food')
+
+    @override_settings(MAX_PRESCRIPTION_UPLOAD_SIZE=10)
+    def test_prescription_upload_rejects_files_over_limit(self):
+        self._register('Upload User', 'upload@example.com', '9876543220', 'secret123')
+        self._login('upload@example.com', 'secret123')
+        img_bytes = io.BytesIO()
+        Image.new('RGB', (100, 100), color='white').save(img_bytes, format='PNG')
+        uploaded = SimpleUploadedFile('large.png', img_bytes.getvalue(), content_type='image/png')
+
+        response = self.client.post(reverse('prescription_upload'), {'prescription_image': uploaded}, follow=True)
+
+        self.assertContains(response, 'must be 10 MB or smaller')
+        self.assertFalse(Prescription.objects.exists())
+
+    @override_settings(STORAGES={
+        'default': {'BACKEND': 'django.core.files.storage.InMemoryStorage'},
+        'staticfiles': {'BACKEND': 'whitenoise.storage.CompressedManifestStaticFilesStorage'},
+    })
+    def test_ocr_exception_marks_upload_failed_and_shows_manual_fallback(self):
+        self._register('OCR User', 'ocr@example.com', '9876543221', 'secret123')
+        self._login('ocr@example.com', 'secret123')
+        img_bytes = io.BytesIO()
+        Image.new('RGB', (200, 100), color='white').save(img_bytes, format='PNG')
+        uploaded = SimpleUploadedFile('rx_failure.png', img_bytes.getvalue(), content_type='image/png')
+
+        with self.assertLogs('core.views', level='ERROR') as logged:
+            with patch('core.views.extract_text_from_image', side_effect=RuntimeError('test pipeline failure')):
+                response = self.client.post(
+                    reverse('prescription_upload'),
+                    {'prescription_image': uploaded},
+                    follow=True,
+                )
+
+        prescription = Prescription.objects.get()
+        self.assertEqual(prescription.processing_status, 'failed')
+        self.assertIn('Prescription OCR pipeline failed', logged.output[0])
+        self.assertContains(response, 'We could not process this prescription image')
+        self.assertNotContains(response, 'test pipeline failure')
+
+    @override_settings(STORAGES={
+        'default': {'BACKEND': 'django.core.files.storage.InMemoryStorage'},
+        'staticfiles': {'BACKEND': 'whitenoise.storage.CompressedManifestStaticFilesStorage'},
+    })
+    def test_upload_ocr_extracts_and_displays_medicine(self):
+        if not check_tesseract_status(settings.TESSERACT_CMD)['available']:
+            self.skipTest('Tesseract is not installed.')
+
+        self._register('OCR Integration User', 'ocr-integration@example.com', '9876543222', 'secret123')
+        self._login('ocr-integration@example.com', 'secret123')
+        image = Image.new('RGB', (1800, 600), color='white')
+        ImageDraw.Draw(image).text(
+            (70, 70),
+            'Tab. Metformin 500 mg 1-0-1 after food',
+            font=ImageFont.load_default(size=90),
+            fill='black',
+        )
+        image_bytes = io.BytesIO()
+        image.save(image_bytes, format='PNG')
+        uploaded = SimpleUploadedFile('metformin.png', image_bytes.getvalue(), content_type='image/png')
+
+        response = self.client.post(
+            reverse('prescription_upload'),
+            {'prescription_image': uploaded},
+            follow=True,
+        )
+
+        prescription = Prescription.objects.get()
+        self.assertEqual(prescription.processing_status, 'processed')
+        self.assertIn('Metformin', prescription.extracted_text)
+        self.assertContains(response, 'Metformin')
 
     def test_medicine_crud_and_dose_confirmation(self):
         self._register('Gopal Nair', 'gopal@example.com', '9876543212', 'secret123')

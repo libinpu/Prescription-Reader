@@ -132,10 +132,42 @@ USE_TZ = False
 
 STATIC_URL = '/static/'
 STATIC_ROOT = BASE_DIR / 'staticfiles'
+use_neon_object_storage = os.environ.get(
+    'USE_NEON_OBJECT_STORAGE', 'false'
+).strip().lower() in ('true', '1', 'yes')
+default_storage = {
+    'BACKEND': 'django.core.files.storage.FileSystemStorage',
+}
+if use_neon_object_storage:
+    storage_env = {
+        'AWS_ENDPOINT_URL_S3': os.environ.get('AWS_ENDPOINT_URL_S3', '').strip(),
+        'AWS_ACCESS_KEY_ID': os.environ.get('AWS_ACCESS_KEY_ID', '').strip(),
+        'AWS_SECRET_ACCESS_KEY': os.environ.get('AWS_SECRET_ACCESS_KEY', '').strip(),
+        'AWS_REGION': os.environ.get('AWS_REGION', '').strip(),
+        'AWS_STORAGE_BUCKET_NAME': os.environ.get('AWS_STORAGE_BUCKET_NAME', '').strip(),
+    }
+    missing_storage_env = [key for key, value in storage_env.items() if not value]
+    if missing_storage_env:
+        raise ImproperlyConfigured(
+            'Set the following environment variables to enable Neon Object Storage: '
+            + ', '.join(missing_storage_env)
+        )
+    default_storage = {
+        'BACKEND': 'storages.backends.s3.S3Storage',
+        'OPTIONS': {
+            'bucket_name': storage_env['AWS_STORAGE_BUCKET_NAME'],
+            'access_key': storage_env['AWS_ACCESS_KEY_ID'],
+            'secret_key': storage_env['AWS_SECRET_ACCESS_KEY'],
+            'endpoint_url': storage_env['AWS_ENDPOINT_URL_S3'],
+            'region_name': storage_env['AWS_REGION'],
+            'addressing_style': 'path',
+            'default_acl': None,
+            'querystring_auth': True,
+            'file_overwrite': False,
+        },
+    }
 STORAGES = {
-    'default': {
-        'BACKEND': 'django.core.files.storage.FileSystemStorage',
-    },
+    'default': default_storage,
     'staticfiles': {
         'BACKEND': 'whitenoise.storage.CompressedManifestStaticFilesStorage',
     },

@@ -1,11 +1,11 @@
 import io
 from datetime import date
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 from PIL import Image
 
-from core.models import CaregiverLink, DoseRecord, Medicine, User
+from core.models import CaregiverLink, DoseRecord, Medicine, Prescription, User
 from core.ocr_service import parse_prescription_text
 from core.scheduler import ensure_daily_dose_records
 
@@ -60,6 +60,10 @@ class MediCareDjangoTests(TestCase):
         resp = self.client.post(reverse('logout'), follow=True)
         self.assertContains(resp, 'You have been logged out')
 
+    @override_settings(STORAGES={
+        'default': {'BACKEND': 'django.core.files.storage.InMemoryStorage'},
+        'staticfiles': {'BACKEND': 'whitenoise.storage.CompressedManifestStaticFilesStorage'},
+    })
     def test_prescription_upload_and_ocr_parsing(self):
         self._register('Asha Devi', 'asha@example.com', '9876543211', 'secret123')
         self._login('asha@example.com', 'secret123')
@@ -71,10 +75,19 @@ class MediCareDjangoTests(TestCase):
         img_bytes = io.BytesIO()
         Image.new('RGB', (200, 100), color='white').save(img_bytes, format='PNG')
         img_bytes.seek(0)
-        good_file = SimpleUploadedFile('rx_sample.png', img_bytes.read(), content_type='image/png')
+        image_data = img_bytes.read()
+        good_file = SimpleUploadedFile('rx_sample.png', image_data, content_type='image/png')
         resp = self.client.post(reverse('prescription_upload'), {'prescription_image': good_file}, follow=True)
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, 'OCR Extraction Result')
+
+        prescription = Prescription.objects.latest('upload_date')
+        image_response = self.client.get(reverse('prescription_image', args=[prescription.id]))
+        self.assertEqual(image_response.status_code, 200)
+        self.assertEqual(b''.join(image_response.streaming_content), image_data)
+
+        self.client.post(reverse('prescription_delete', args=[prescription.id]), follow=True)
+        self.assertFalse(Prescription.objects.filter(id=prescription.id).exists())
 
         sample_text = (
             "Dr. Menon Clinic\n"

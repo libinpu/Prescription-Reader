@@ -13,5 +13,17 @@ services:
         sync: false
       - key: DEBUG
         value: "False"
+      - key: USE_NEON_OBJECT_STORAGE
+        sync: false
+      - key: AWS_STORAGE_BUCKET_NAME
+        value: prescriptions
+      - key: AWS_ENDPOINT_URL_S3
+        sync: false
+      - key: AWS_ACCESS_KEY_ID
+        sync: false
+      - key: AWS_SECRET_ACCESS_KEY
+        sync: false
+      - key: AWS_REGION
+        value: us-east-2
       - key: SECURE_SSL_REDIRECT
         value: "True"

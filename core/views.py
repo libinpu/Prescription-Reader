@@ -1,6 +1,9 @@
 import os
 import secrets
+import shutil
+import tempfile
 from datetime import date, datetime, timedelta
+from pathlib import Path
 
 from django.conf import settings
 from django.contrib import messages
@@ -248,7 +251,15 @@ def prescription_upload(request):
             processing_status='pending',
         )
         crop_dir = os.path.join(settings.MEDIA_ROOT, 'prescriptions', 'crops')
-        ocr_result = extract_text_from_image(rx.image.path, settings.TESSERACT_CMD, crop_dir=crop_dir)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            local_image_path = Path(temp_dir, f'prescription{Path(rx.image.name).suffix}')
+            with rx.image.open('rb') as stored_image, local_image_path.open('wb') as local_image:
+                shutil.copyfileobj(stored_image, local_image)
+            ocr_result = extract_text_from_image(
+                str(local_image_path),
+                settings.TESSERACT_CMD,
+                crop_dir=crop_dir,
+            )
         rx.extracted_text = ocr_result.get('text') or ''
         rx.processing_status = 'processed' if ocr_result['success'] else 'failed'
         rx.save(update_fields=['extracted_text', 'processing_status'])
@@ -354,11 +365,8 @@ def prescription_verify(request, rx_id):
 @require_POST
 def prescription_delete(request, rx_id):
     rx = get_object_or_404(Prescription, id=rx_id, user=request.user)
-    if rx.image and os.path.isfile(rx.image.path):
-        try:
-            os.remove(rx.image.path)
-        except OSError:
-            pass
+    if rx.image:
+        rx.image.delete(save=False)
     rx.delete()
     messages.info(request, 'Prescription deleted.')
     return redirect('prescription_upload')
@@ -367,9 +375,9 @@ def prescription_delete(request, rx_id):
 @login_required
 def prescription_image(request, rx_id):
     rx = get_object_or_404(Prescription, id=rx_id, user=request.user)
-    if not rx.image or not os.path.isfile(rx.image.path):
+    if not rx.image or not rx.image.storage.exists(rx.image.name):
         raise Http404('Image not found')
-    return FileResponse(open(rx.image.path, 'rb'))
+    return FileResponse(rx.image.open('rb'))
 
 
 @login_required

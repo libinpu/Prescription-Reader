@@ -3,7 +3,10 @@
     "build": "python manage.py check && python manage.py collectstatic --noinput"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1188.0",
+    "@aws-sdk/s3-request-presigner": "^3.1188.0",
     "@neon/config": "^1.14.18",
-    "@neon/env": "^2.1.21"
+    "@neon/env": "^2.1.21",
+    "dotenv": "^18.0.10"
   }
 }

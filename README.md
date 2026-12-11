@@ -31,3 +31,7 @@ python manage.py test core -v 2
 python manage.py runserver
 ```
 Open `http://127.0.0.1:8000` in your browser.
+
+## Prescription OCR Review
+
+After uploading a prescription, open **Verify** to compare the protected image beside editable medicine fields. OCR readings remain suggestions until you confirm; catalogue name alternatives require an explicit selection. Low-confidence OCR lines (below 80%), uncertain medicine names, and missing values are highlighted. Dosage text is not automatically corrected, and name, dosage, and frequency must be supplied before saving. You may add a missed medicine row or remove an incorrect row. **As directed** must be selected or typed as the frequency. Duration is optional: an entered duration such as `2 weeks` sets the medicine end date, while a blank duration creates no assumed end date. An unparseable nonblank duration is kept in the form and requires correction before saving. Reconfirming an already verified prescription does not create duplicate medicines.

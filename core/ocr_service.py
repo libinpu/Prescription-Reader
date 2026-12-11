@@ -574,15 +574,7 @@ def parse_prescription_text(raw_text: str) -> List[Dict]:
         if not (dosage_match or freq_num_match or freq_text_match):
             continue
 
-        dosage = ''
-        if dosage_match:
-            raw_dosage = dosage_match.group(1)
-            # Fix common OCR O/0 confusion inside numeric dosage prefix only
-            m_num = re.match(r'^([0-9Oo\.]+)(\s*.*)$', raw_dosage)
-            if m_num:
-                num_fixed = m_num.group(1).replace('O', '0').replace('o', '0')
-                if any(ch.isdigit() for ch in num_fixed):
-                    dosage = num_fixed + m_num.group(2)
+        dosage = dosage_match.group(1) if dosage_match else ''
 
         morning = False
         afternoon = False
@@ -595,7 +587,7 @@ def parse_prescription_text(raw_text: str) -> List[Dict]:
                 morning = parts[0] == '1'
                 afternoon = parts[1] == '1'
                 night = parts[2] == '1'
-                frequency = f'{parts[0]}-{parts[1]}-{parts[2]}'
+                frequency = freq_num_match.group(1)
         elif freq_text_match:
             ft = freq_text_match.group(1).lower()
             frequency = freq_text_match.group(1)
@@ -619,7 +611,7 @@ def parse_prescription_text(raw_text: str) -> List[Dict]:
         elif FOOD_AFTER_RE.search(line):
             food_instruction = 'after_food'
 
-        duration = duration_match.group(1) if duration_match else ''
+        duration = duration_match.group(0) if duration_match else ''
 
         name_part = MED_PREFIX_RE.sub('', line)
         cut_positions = [
@@ -631,12 +623,14 @@ def parse_prescription_text(raw_text: str) -> List[Dict]:
             if first_cut > 0:
                 name_part = name_part[:first_cut]
 
-        medicine_name = re.sub(r'[^A-Za-z0-9\s\-\+\(\)]', '', name_part).strip()
+        medicine_name = name_part.strip()
 
         uncertain_fields = []
         if not medicine_name:
             uncertain_fields.append('medicine_name')
         if not dosage:
+            uncertain_fields.append('dosage')
+        elif re.match(r'[0-9Oo]+(?:\.[0-9Oo]+)?', dosage) and 'o' in dosage.lower():
             uncertain_fields.append('dosage')
         if not frequency:
             uncertain_fields.append('frequency')

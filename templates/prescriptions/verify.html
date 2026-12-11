@@ -2,160 +2,263 @@
 {% block title %}Verify Medicine Details - {{ t.app_name }}{% endblock %}
 {% block content %}
 <div class="card-clean p-4">
-    <h2 class="fw-bold mb-2"><i class="bi bi-shield-check me-2"></i>Verify Medicine Details</h2>
-    <p class="text-muted mb-4">Review and correct all extracted fields before adding them to your schedule. Fields marked in amber could not be confidently extracted.</p>
-    <form method="POST">
-        {% csrf_token %}
-        <div id="medRows">
-            {% if candidates %}
-                {% for c in candidates %}
-                <div class="border rounded p-3 mb-3 bg-light med-candidate-row">
-                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
-                        <div>
-                            <small class="text-muted">Original OCR: <code>{{ c.raw_line|default:"Manual" }}</code></small>
-                            {% if c.verification_status %}
-                                <span class="badge {% if c.verification_status == 'READY FOR REVIEW' %}bg-info text-dark{% else %}bg-warning text-dark{% endif %} ms-2">{{ c.verification_status }}</span>
-                            {% endif %}
-                        </div>
-                        <button type="button" class="btn btn-sm btn-outline-danger" onclick="this.closest('.med-candidate-row').remove()">Remove</button>
-                    </div>
-                    {% if c.suggestions %}
-                    <div class="mb-2 d-flex flex-wrap align-items-center gap-2">
-                        <small class="text-muted fw-semibold">Suggested matches:</small>
-                        {% for s in c.suggestions %}
-                            <button type="button" class="btn btn-sm btn-outline-primary" title="{{ s.reason }}" onclick="this.closest('.med-candidate-row').querySelector('input[name=medicine_name]').value='{{ s.matched_name|escapejs }}'">
-                                Use {{ s.matched_name }} ({{ s.similarity }}%)
-                            </button>
-                        {% endfor %}
-                    </div>
-                    {% if c.suggestions.0.description %}
-                        <div class="small text-muted mb-2"><i class="bi bi-info-circle me-1"></i>{{ c.suggestions.0.description }}</div>
-                    {% endif %}
-                    {% endif %}
-                    <div class="row g-3">
-                        <div class="col-md-4">
-                            <label class="form-label fw-semibold">{{ t.medicine_name }} *</label>
-                            <input type="text" name="medicine_name" class="form-control {% if 'medicine_name' in c.uncertain_fields %}border-warning{% endif %}" value="{{ c.medicine_name }}" required>
-                        </div>
-                        <div class="col-md-3">
-                            <label class="form-label fw-semibold">{{ t.dosage }} *</label>
-                            <input type="text" name="dosage" class="form-control {% if 'dosage' in c.uncertain_fields %}border-warning{% endif %}" value="{{ c.dosage }}" placeholder="e.g. 500mg" required>
-                        </div>
-                        <div class="col-md-3">
-                            <label class="form-label fw-semibold">Frequency *</label>
-                            <input type="text" name="frequency" class="form-control {% if 'frequency' in c.uncertain_fields %}border-warning{% endif %}" value="{{ c.frequency }}" placeholder="e.g. 1-0-1">
-                        </div>
-                        <div class="col-md-2">
-                            <label class="form-label fw-semibold">Food</label>
-                            <select name="food_instruction" class="form-select">
-                                <option value="after_food" {% if c.food_instruction == 'after_food' %}selected{% endif %}>After Food</option>
-                                <option value="before_food" {% if c.food_instruction == 'before_food' %}selected{% endif %}>Before Food</option>
-                                <option value="with_food" {% if c.food_instruction == 'with_food' %}selected{% endif %}>With Food</option>
-                                <option value="any_time" {% if c.food_instruction == 'any_time' %}selected{% endif %}>Any Time</option>
-                            </select>
-                        </div>
-                        <div class="col-md-3">
-                            <label class="form-label fw-semibold">Morning Time</label>
-                            <input type="time" name="morning_time" class="form-control" value="{% if c.morning %}08:00{% endif %}">
-                        </div>
-                        <div class="col-md-3">
-                            <label class="form-label fw-semibold">Afternoon Time</label>
-                            <input type="time" name="afternoon_time" class="form-control" value="{% if c.afternoon %}13:00{% endif %}">
-                        </div>
-                        <div class="col-md-3">
-                            <label class="form-label fw-semibold">Night Time</label>
-                            <input type="time" name="night_time" class="form-control" value="{% if c.night %}20:00{% endif %}">
-                        </div>
-                        <div class="col-md-3">
-                            <label class="form-label fw-semibold">Notes</label>
-                            <input type="text" name="additional_instructions" class="form-control" placeholder="Optional">
-                        </div>
+    <h2 class="fw-bold mb-2"><i class="bi bi-shield-check me-2"></i>Review Prescription</h2>
+    <p class="text-muted mb-4">Compare each field with the prescription image. Missing information stays blank; do not guess a dose. Changes are saved only when you confirm.</p>
+    {% for error in general_errors %}
+        <div class="alert alert-danger" role="alert">{{ error }}</div>
+    {% endfor %}
+    {% if ocr_meta.quality_indicator and ocr_meta.quality_indicator != 'good' %}
+        <div class="alert alert-warning" role="status">OCR quality is {{ ocr_meta.quality_indicator }}. Check every extracted field against the image.</div>
+    {% endif %}
+
+    <div class="row g-4 align-items-start">
+        <div class="col-12 col-xl-5">
+            <section class="card-clean p-3" aria-labelledby="prescription-image-heading">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                    <h3 id="prescription-image-heading" class="h5 fw-bold mb-0">Prescription image</h3>
+                    <div class="btn-group btn-group-sm" aria-label="Image zoom controls">
+                        <button type="button" class="btn btn-outline-secondary" onclick="zoomPrescription(1.2)" aria-label="Zoom in">+</button>
+                        <button type="button" class="btn btn-outline-secondary" onclick="zoomPrescription(0.8)" aria-label="Zoom out">−</button>
+                        <button type="button" class="btn btn-outline-secondary" onclick="resetPrescriptionZoom()">Reset</button>
                     </div>
                 </div>
-                {% endfor %}
-            {% else %}
-                <div class="border rounded p-3 mb-3 bg-light med-candidate-row">
-                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                <div class="overflow-auto border rounded" style="max-height: 70vh;">
+                    <img id="prescriptionImage" src="{% url 'prescription_image' rx.id %}" alt="Uploaded prescription" class="img-fluid" style="transform-origin: top left; transition: transform 0.15s;">
+                </div>
+                <p class="small text-muted mt-2 mb-0">The image is visible only to you.</p>
+            </section>
+        </div>
+
+        <div class="col-12 col-xl-7">
+            <form id="prescriptionReviewForm" method="POST">
+                {% csrf_token %}
+                <div id="medicineRows">
+                    {% for row in rows %}
+                    <section class="border rounded p-3 mb-3 bg-light medicine-review-row">
+                        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                            <div>
+                                <h3 class="h5 mb-1">{% if row.row_kind == 'ocr' %}OCR candidate {{ forloop.counter }}{% else %}Manually added medicine{% endif %}</h3>
+                                {% if row.raw_line %}
+                                    <small class="text-muted">OCR line: <code>{{ row.raw_line }}</code></small>
+                                {% else %}
+                                    <small class="text-muted">Add a medicine that was missed by OCR.</small>
+                                {% endif %}
+                                {% if row.verification_status == 'NEEDS MANUAL REVIEW' %}
+                                    <span class="badge bg-warning text-dark ms-1">Name needs manual review</span>
+                                {% endif %}
+                                {% if row.low_confidence %}
+                                    <span class="badge bg-warning text-dark ms-1">Low OCR confidence: {{ row.ocr_confidence }}%</span>
+                                {% endif %}
+                            </div>
+                            <button type="button" class="btn btn-outline-danger btn-sm" onclick="this.closest('.medicine-review-row').remove()">Remove row</button>
+                        </div>
+
+                        <input type="hidden" name="row_kind" value="{{ row.row_kind }}">
+                        <input type="hidden" name="candidate_index" value="{{ row.candidate_index }}">
+
+                        {% if row.suggestions %}
+                        <div class="alert alert-info py-2">
+                            <div class="fw-semibold">Possible medicine-name suggestions (not applied)</div>
+                            <div class="d-flex flex-wrap gap-2 mt-2">
+                                {% for suggestion in row.suggestions %}
+                                    <button type="button" class="btn btn-sm btn-outline-primary"
+                                            data-medicine-name="{{ suggestion.matched_name }}"
+                                            onclick="useMedicineNameSuggestion(this)">
+                                        Use {{ suggestion.matched_name }} ({{ suggestion.similarity }}%)
+                                    </button>
+                                {% endfor %}
+                            </div>
+                        </div>
+                        {% endif %}
+
+                        <div class="row g-3">
+                            <div class="col-md-6">
+                                <label class="form-label fw-semibold">Medicine name *</label>
+                                <input type="text" name="medicine_name" maxlength="150" value="{{ row.medicine_name }}"
+                                       class="form-control {% if row.errors.medicine_name %}is-invalid{% elif 'medicine_name' in row.uncertain_fields %}border-warning{% endif %}"
+                                       required aria-invalid="{% if row.errors.medicine_name or 'medicine_name' in row.uncertain_fields %}true{% else %}false{% endif %}">
+                                {% if row.errors.medicine_name %}
+                                    <div class="invalid-feedback d-block">{{ row.errors.medicine_name }}</div>
+                                {% elif 'medicine_name' in row.uncertain_fields %}
+                                    <div class="form-text text-warning-emphasis">Check this reading against the image.</div>
+                                {% endif %}
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label fw-semibold">Strength / dosage *</label>
+                                <input type="text" name="dosage" maxlength="80" value="{{ row.dosage }}"
+                                       class="form-control {% if row.errors.dosage %}is-invalid{% elif 'dosage' in row.uncertain_fields %}border-warning{% endif %}"
+                                       placeholder="Enter exactly what the prescription says" required
+                                       aria-invalid="{% if row.errors.dosage or 'dosage' in row.uncertain_fields %}true{% else %}false{% endif %}">
+                                {% if row.errors.dosage %}
+                                    <div class="invalid-feedback d-block">{{ row.errors.dosage }}</div>
+                                {% elif 'dosage' in row.uncertain_fields %}
+                                    <div class="form-text text-warning-emphasis">
+                                        {% if row.dosage %}Check this reading against the image. It has not been corrected automatically.{% else %}No clear dose was extracted. Read it from the image; no dose is filled in for you.{% endif %}
+                                    </div>
+                                {% endif %}
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label fw-semibold">Frequency *</label>
+                                <input type="text" name="frequency" maxlength="80" value="{{ row.frequency }}"
+                                       class="form-control {% if row.errors.frequency %}is-invalid{% elif 'frequency' in row.uncertain_fields %}border-warning{% endif %}"
+                                       placeholder="Enter frequency" list="frequencySuggestions" required
+                                       aria-invalid="{% if row.errors.frequency or 'frequency' in row.uncertain_fields %}true{% else %}false{% endif %}">
+                                {% if row.errors.frequency %}
+                                    <div class="invalid-feedback d-block">{{ row.errors.frequency }}</div>
+                                {% elif 'frequency' in row.uncertain_fields %}
+                                    <div class="form-text text-warning-emphasis">Frequency is missing or unclear; enter it to continue.</div>
+                                {% endif %}
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label fw-semibold">Duration (optional)</label>
+                                <input type="text" name="duration" maxlength="100" value="{{ row.duration }}"
+                                       class="form-control {% if row.errors.duration %}is-invalid{% elif row.row_kind == 'ocr' and not row.duration %}border-warning{% endif %}"
+                                       placeholder="e.g. 10 days, 2 weeks, 1 month">
+                                {% if row.errors.duration %}
+                                    <div class="invalid-feedback d-block">{{ row.errors.duration }}</div>
+                                {% else %}
+                                    <div class="form-text">Review the OCR reading. Leave blank if no duration is prescribed; none is assumed.</div>
+                                {% endif %}
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label fw-semibold">Food instruction</label>
+                                <select name="food_instruction" class="form-select {% if row.errors.food_instruction %}is-invalid{% endif %}">
+                                    <option value="after_food" {% if row.food_instruction == 'after_food' %}selected{% endif %}>After food</option>
+                                    <option value="before_food" {% if row.food_instruction == 'before_food' %}selected{% endif %}>Before food</option>
+                                    <option value="with_food" {% if row.food_instruction == 'with_food' %}selected{% endif %}>With food</option>
+                                    <option value="any_time" {% if row.food_instruction == 'any_time' %}selected{% endif %}>Any time</option>
+                                </select>
+                                {% if row.errors.food_instruction %}<div class="invalid-feedback d-block">{{ row.errors.food_instruction }}</div>{% endif %}
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label fw-semibold">Morning time (optional)</label>
+                                <input type="time" name="morning_time" value="{{ row.morning_time }}"
+                                       class="form-control {% if row.errors.morning_time %}is-invalid{% endif %}">
+                                {% if row.errors.morning_time %}<div class="invalid-feedback d-block">{{ row.errors.morning_time }}</div>{% endif %}
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label fw-semibold">Afternoon time (optional)</label>
+                                <input type="time" name="afternoon_time" value="{{ row.afternoon_time }}"
+                                       class="form-control {% if row.errors.afternoon_time %}is-invalid{% endif %}">
+                                {% if row.errors.afternoon_time %}<div class="invalid-feedback d-block">{{ row.errors.afternoon_time }}</div>{% endif %}
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label fw-semibold">Night time (optional)</label>
+                                <input type="time" name="night_time" value="{{ row.night_time }}"
+                                       class="form-control {% if row.errors.night_time %}is-invalid{% endif %}">
+                                {% if row.errors.night_time %}<div class="invalid-feedback d-block">{{ row.errors.night_time }}</div>{% endif %}
+                            </div>
+                            <div class="col-12">
+                                <label class="form-label fw-semibold">Notes (optional)</label>
+                                <input type="text" name="additional_instructions" value="{{ row.additional_instructions }}" class="form-control">
+                            </div>
+                        </div>
+                    </section>
+                    {% empty %}
+                        <p id="noMedicineRows" class="text-muted">No medicine lines were recognized. Add a row manually, or upload a clearer image.</p>
+                    {% endfor %}
+                </div>
+
+                <datalist id="frequencySuggestions">
+                    <option value="As directed"></option>
+                </datalist>
+                <div class="d-flex flex-wrap gap-2 mt-3">
+                    <button type="button" class="btn btn-outline-primary btn-elder-lg" onclick="addManualMedicineRow()">+ Add medicine row</button>
+                    <button id="confirmMedicinesButton" type="submit" class="btn btn-primary-teal btn-elder-lg">Confirm and add medicines</button>
+                    <a href="{% url 'prescription_result' rx.id %}" class="btn btn-outline-secondary btn-elder-lg">{{ t.cancel }}</a>
+                </div>
+            </form>
+
+            <template id="manualMedicineRowTemplate">
+                <section class="border rounded p-3 mb-3 bg-light medicine-review-row">
+                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
                         <div>
-                            <small class="text-muted">Original OCR: <code>{{ c.raw_line|default:"Manual" }}</code></small>
-                            {% if c.verification_status %}
-                                <span class="badge {% if c.verification_status == 'READY FOR REVIEW' %}bg-info text-dark{% else %}bg-warning text-dark{% endif %} ms-2">{{ c.verification_status }}</span>
-                            {% endif %}
+                            <h3 class="h5 mb-1">Manually added medicine</h3>
+                            <small class="text-muted">Add a medicine that was missed by OCR.</small>
                         </div>
-                        <button type="button" class="btn btn-sm btn-outline-danger" onclick="this.closest('.med-candidate-row').remove()">Remove</button>
+                        <button type="button" class="btn btn-outline-danger btn-sm" onclick="this.closest('.medicine-review-row').remove()">Remove row</button>
                     </div>
-                    {% if c.suggestions %}
-                    <div class="mb-2 d-flex flex-wrap align-items-center gap-2">
-                        <small class="text-muted fw-semibold">Suggested matches:</small>
-                        {% for s in c.suggestions %}
-                            <button type="button" class="btn btn-sm btn-outline-primary" title="{{ s.reason }}" onclick="this.closest('.med-candidate-row').querySelector('input[name=medicine_name]').value='{{ s.matched_name|escapejs }}'">
-                                Use {{ s.matched_name }} ({{ s.similarity }}%)
-                            </button>
-                        {% endfor %}
-                    </div>
-                    {% if c.suggestions.0.description %}
-                        <div class="small text-muted mb-2"><i class="bi bi-info-circle me-1"></i>{{ c.suggestions.0.description }}</div>
-                    {% endif %}
-                    {% endif %}
+                    <input type="hidden" name="row_kind" value="manual">
+                    <input type="hidden" name="candidate_index" value="">
                     <div class="row g-3">
-                        <div class="col-md-4">
-                            <label class="form-label fw-semibold">{{ t.medicine_name }} *</label>
-                            <input type="text" name="medicine_name" class="form-control border-warning" required>
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold">Medicine name *</label>
+                            <input type="text" name="medicine_name" maxlength="150" class="form-control" required>
                         </div>
-                        <div class="col-md-3">
-                            <label class="form-label fw-semibold">{{ t.dosage }} *</label>
-                            <input type="text" name="dosage" class="form-control border-warning" placeholder="e.g. 500mg" required>
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold">Strength / dosage *</label>
+                            <input type="text" name="dosage" maxlength="80" class="form-control" placeholder="Enter exactly what the prescription says" required>
                         </div>
-                        <div class="col-md-3">
+                        <div class="col-md-6">
                             <label class="form-label fw-semibold">Frequency *</label>
-                            <input type="text" name="frequency" class="form-control border-warning" placeholder="e.g. 1-0-1">
+                            <input type="text" name="frequency" maxlength="80" class="form-control" placeholder="Enter frequency" list="frequencySuggestions" required>
                         </div>
-                        <div class="col-md-2">
-                            <label class="form-label fw-semibold">Food</label>
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold">Duration (optional)</label>
+                            <input type="text" name="duration" maxlength="100" class="form-control" placeholder="e.g. 10 days, 2 weeks, 1 month">
+                            <div class="form-text">Leave blank if no duration is prescribed; none is assumed.</div>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold">Food instruction</label>
                             <select name="food_instruction" class="form-select">
-                                <option value="after_food">After Food</option>
-                                <option value="before_food">Before Food</option>
-                                <option value="with_food">With Food</option>
-                                <option value="any_time">Any Time</option>
+                                <option value="after_food" selected>After food</option>
+                                <option value="before_food">Before food</option>
+                                <option value="with_food">With food</option>
+                                <option value="any_time">Any time</option>
                             </select>
                         </div>
-                        <div class="col-md-3">
-                            <label class="form-label fw-semibold">Morning Time</label>
-                            <input type="time" name="morning_time" class="form-control" value="08:00">
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold">Morning time (optional)</label>
+                            <input type="time" name="morning_time" class="form-control">
                         </div>
-                        <div class="col-md-3">
-                            <label class="form-label fw-semibold">Afternoon Time</label>
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold">Afternoon time (optional)</label>
                             <input type="time" name="afternoon_time" class="form-control">
                         </div>
-                        <div class="col-md-3">
-                            <label class="form-label fw-semibold">Night Time</label>
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold">Night time (optional)</label>
                             <input type="time" name="night_time" class="form-control">
                         </div>
-                        <div class="col-md-3">
-                            <label class="form-label fw-semibold">Notes</label>
-                            <input type="text" name="additional_instructions" class="form-control" placeholder="Optional">
+                        <div class="col-12">
+                            <label class="form-label fw-semibold">Notes (optional)</label>
+                            <input type="text" name="additional_instructions" class="form-control">
                         </div>
                     </div>
-                </div>
-            {% endif %}
+                </section>
+            </template>
         </div>
-        <div class="d-flex flex-wrap gap-2 mt-3">
-            <button type="button" class="btn btn-outline-primary btn-elder-lg" onclick="addManualRow()">+ Add Medicine Manually</button>
-            <button type="submit" class="btn btn-primary-teal btn-elder-lg">{{ t.confirm }}</button>
-            <a href="{% url 'prescription_result' rx.id %}" class="btn btn-outline-secondary btn-elder-lg">{{ t.cancel }}</a>
-        </div>
-    </form>
+    </div>
 </div>
 {% endblock %}
 {% block scripts %}
 <script>
-function addManualRow() {
-    const container = document.getElementById('medRows');
-    const first = container.querySelector('.med-candidate-row') || container.firstElementChild;
-    if (!first) return;
-    const clone = first.cloneNode(true);
-    clone.querySelectorAll('input').forEach(inp => { inp.value = ''; });
-    container.appendChild(clone);
+let prescriptionZoom = 1;
+function zoomPrescription(factor) {
+    prescriptionZoom = Math.min(3, Math.max(0.5, prescriptionZoom * factor));
+    const image = document.getElementById('prescriptionImage');
+    if (image) image.style.transform = `scale(${prescriptionZoom})`;
 }
+function resetPrescriptionZoom() {
+    prescriptionZoom = 1;
+    const image = document.getElementById('prescriptionImage');
+    if (image) image.style.transform = 'scale(1)';
+}
+function useMedicineNameSuggestion(button) {
+    const row = button.closest('.medicine-review-row');
+    const nameInput = row.querySelector('input[name="medicine_name"]');
+    if (nameInput) nameInput.value = button.dataset.medicineName;
+}
+function addManualMedicineRow() {
+    const template = document.getElementById('manualMedicineRowTemplate');
+    const container = document.getElementById('medicineRows');
+    const emptyMessage = document.getElementById('noMedicineRows');
+    if (emptyMessage) emptyMessage.remove();
+    container.appendChild(template.content.firstElementChild.cloneNode(true));
+}
+document.getElementById('prescriptionReviewForm').addEventListener('submit', function () {
+    const button = document.getElementById('confirmMedicinesButton');
+    button.disabled = true;
+    button.textContent = 'Saving…';
+});
 </script>
 {% endblock %}

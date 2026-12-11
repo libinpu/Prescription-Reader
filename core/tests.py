@@ -1564,3 +1564,239 @@ class MissedDoseManagementCommandTests(TestCase):
             ).exists()
         )
         send_mock.assert_not_called()
+
+
+class PrescriptionReviewSafetyTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            email='prescription-review@example.com',
+            name='Prescription Review User',
+            phone='9876543020',
+            password='secret123',
+        )
+        self.client.force_login(self.user)
+        self.prescription = Prescription.objects.create(
+            user=self.user,
+            image='prescriptions/2026/12/review.png',
+            original_filename='review.png',
+            extracted_text='Tab. Metformin 500 mg 1-0-1 for 2 weeks',
+            processing_status='processed',
+        )
+
+    def _valid_post(self, **overrides):
+        values = {
+            'row_kind': ['ocr'],
+            'candidate_index': ['0'],
+            'medicine_name': ['Metformin'],
+            'dosage': ['500 mg'],
+            'frequency': ['1-0-1'],
+            'duration': ['2 weeks'],
+            'food_instruction': ['after_food'],
+            'morning_time': [''],
+            'afternoon_time': [''],
+            'night_time': [''],
+            'additional_instructions': [''],
+        }
+        values.update(overrides)
+        return values
+
+    def test_review_shows_protected_image_and_manual_row_controls(self):
+        session = self.client.session
+        session[f'rx_meta_{self.prescription.id}'] = {'quality_indicator': 'fair'}
+        session.save()
+        response = self.client.get(reverse('prescription_verify', args=[self.prescription.id]))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, reverse('prescription_image', args=[self.prescription.id]))
+        self.assertContains(response, 'OCR quality is fair')
+        self.assertContains(response, 'prescriptionReviewForm')
+        self.assertContains(response, 'Add medicine row')
+        self.assertContains(response, 'Remove row')
+        self.assertContains(response, 'manualMedicineRowTemplate')
+        self.assertIn('col-12 col-xl-5', response.content.decode())
+        self.assertIn('col-12 col-xl-7', response.content.decode())
+        self.assertFalse(Medicine.objects.filter(prescription=self.prescription).exists())
+
+    def test_parser_preserves_dosage_frequency_and_duration_text(self):
+        candidate = parse_prescription_text(
+            'Tab. Metfor.min 5O0 mg 1 - 0 - 1 for 2 weeks'
+        )[0]
+
+        self.assertEqual(candidate['medicine_name'], 'Metfor.min')
+        self.assertEqual(candidate['dosage'], '5O0 mg')
+        self.assertEqual(candidate['frequency'], '1 - 0 - 1')
+        self.assertEqual(candidate['duration'], 'for 2 weeks')
+        self.assertIn('dosage', candidate['uncertain_fields'])
+
+    def test_catalogue_name_is_only_a_suggestion_until_user_selects_it(self):
+        self.prescription.extracted_text = 'Tab. Betalocx 50mg OD'
+        self.prescription.save(update_fields=['extracted_text'])
+
+        response = self.client.get(reverse('prescription_verify', args=[self.prescription.id]))
+        row = response.context['rows'][0]
+
+        self.assertEqual(row['medicine_name'], 'Betalocx')
+        self.assertTrue(any(item['matched_name'] == 'Betaloc' for item in row['suggestions']))
+        self.assertContains(response, 'Possible medicine-name suggestions (not applied)')
+
+    def test_uncertain_medicine_name_is_highlighted_for_manual_review(self):
+        self.prescription.extracted_text = 'Unknownmedicine 50mg OD'
+        self.prescription.save(update_fields=['extracted_text'])
+
+        response = self.client.get(reverse('prescription_verify', args=[self.prescription.id]))
+
+        self.assertIn('medicine_name', response.context['rows'][0]['uncertain_fields'])
+        self.assertContains(response, 'Name needs manual review')
+
+    def test_low_confidence_ocr_line_highlights_extracted_fields(self):
+        session = self.client.session
+        session[f'rx_meta_{self.prescription.id}'] = {
+            'line_crops': [{
+                'text': self.prescription.extracted_text,
+                'confidence': 65.0,
+            }],
+        }
+        session.save()
+
+        response = self.client.get(reverse('prescription_verify', args=[self.prescription.id]))
+        row = response.context['rows'][0]
+
+        self.assertTrue(row['low_confidence'])
+        self.assertEqual(row['ocr_confidence'], 65.0)
+        self.assertIn('dosage', row['uncertain_fields'])
+        self.assertIn('frequency', row['uncertain_fields'])
+        self.assertContains(response, 'Low OCR confidence: 65.0%')
+
+    def test_another_user_cannot_open_prescription_review_or_image(self):
+        other_user = User.objects.create_user(
+            email='other-prescription-review@example.com',
+            name='Other User',
+            phone='9876543021',
+            password='secret123',
+        )
+        self.client.force_login(other_user)
+
+        self.assertEqual(
+            self.client.get(reverse('prescription_verify', args=[self.prescription.id])).status_code,
+            404,
+        )
+        self.assertEqual(
+            self.client.get(reverse('prescription_image', args=[self.prescription.id])).status_code,
+            404,
+        )
+
+    def test_missing_frequency_keeps_values_and_prevents_all_rows_from_saving(self):
+        response = self.client.post(
+            reverse('prescription_verify', args=[self.prescription.id]),
+            self._valid_post(
+                row_kind=['ocr', 'manual'],
+                candidate_index=['0', ''],
+                medicine_name=['Edited name', 'Second medicine'],
+                dosage=['5O0 mg', '250 mg'],
+                frequency=['twice daily', ''],
+                duration=['2 weeks', ''],
+                food_instruction=['after_food', 'after_food'],
+                morning_time=['', ''],
+                afternoon_time=['', ''],
+                night_time=['', ''],
+                additional_instructions=['keep this edit', ''],
+            ),
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Frequency is required.')
+        self.assertContains(response, 'value="Edited name"')
+        self.assertContains(response, 'value="5O0 mg"')
+        self.assertContains(response, 'value="keep this edit"')
+        self.assertEqual(response.context['rows'][1]['errors']['frequency'], 'Frequency is required.')
+        self.assertFalse(Medicine.objects.filter(prescription=self.prescription).exists())
+
+    def test_manual_row_saves_only_explicit_frequency_and_no_assumed_duration(self):
+        self.prescription.extracted_text = 'Illegible medicine line'
+        self.prescription.save(update_fields=['extracted_text'])
+        response = self.client.get(reverse('prescription_verify', args=[self.prescription.id]))
+        self.assertEqual(response.context['rows'], [])
+
+        response = self.client.post(
+            reverse('prescription_verify', args=[self.prescription.id]),
+            {
+                'row_kind': ['manual'],
+                'candidate_index': [''],
+                'medicine_name': ['Manually read medicine'],
+                'dosage': ['25 mg'],
+                'frequency': ['As directed'],
+                'duration': [''],
+                'food_instruction': ['after_food'],
+                'morning_time': [''],
+                'afternoon_time': [''],
+                'night_time': [''],
+                'additional_instructions': [''],
+            },
+        )
+
+        self.assertEqual(response.status_code, 302)
+        medicine = Medicine.objects.get(prescription=self.prescription)
+        self.assertEqual(medicine.frequency, 'As directed')
+        self.assertIsNone(medicine.end_date)
+
+    def test_confirming_twice_or_revisiting_does_not_duplicate_medicines(self):
+        review_url = reverse('prescription_verify', args=[self.prescription.id])
+        first_response = self.client.post(review_url, self._valid_post())
+        second_response = self.client.post(review_url, self._valid_post())
+        revisit_response = self.client.get(review_url)
+
+        self.assertEqual(first_response.status_code, 302)
+        self.assertEqual(second_response.status_code, 302)
+        self.assertEqual(revisit_response.status_code, 302)
+        self.assertEqual(Medicine.objects.filter(prescription=self.prescription).count(), 1)
+
+    def test_clear_duration_values_map_to_end_dates_and_blank_stays_allowed(self):
+        start_date = date(2026, 1, 31)
+        expected_end_dates = (
+            ('10 days', date(2026, 2, 10)),
+            ('2 weeks', date(2026, 2, 14)),
+            ('1 month', date(2026, 2, 28)),
+            ('', None),
+        )
+
+        for index, (duration, expected_end_date) in enumerate(expected_end_dates):
+            with self.subTest(duration=duration):
+                prescription = self.prescription
+                if index:
+                    prescription = Prescription.objects.create(
+                        user=self.user,
+                        image=f'prescriptions/2026/12/duration-{index}.png',
+                        original_filename=f'duration-{index}.png',
+                        extracted_text=self.prescription.extracted_text,
+                        processing_status='processed',
+                    )
+
+                with patch('core.views.india_today', return_value=start_date):
+                    response = self.client.post(
+                        reverse('prescription_verify', args=[prescription.id]),
+                        self._valid_post(duration=[duration]),
+                    )
+
+                self.assertEqual(response.status_code, 302)
+                medicine = Medicine.objects.get(prescription=prescription)
+                self.assertEqual(medicine.start_date, start_date)
+                self.assertEqual(medicine.end_date, expected_end_date)
+
+    def test_unreadable_duration_shows_field_error_and_saves_nothing(self):
+        unreadable_duration = 'about three weeks'
+
+        response = self.client.post(
+            reverse('prescription_verify', args=[self.prescription.id]),
+            self._valid_post(duration=[unreadable_duration]),
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.context['rows'][0]['errors']['duration'],
+            'Enter a duration such as 10 days, 2 weeks, or 1 month.',
+        )
+        self.assertContains(response, 'value="about three weeks"')
+        self.assertContains(response, 'Enter a duration such as 10 days, 2 weeks, or 1 month.')
+        self.assertFalse(Medicine.objects.filter(prescription=self.prescription).exists())
+        self.prescription.refresh_from_db()
+        self.assertEqual(self.prescription.processing_status, 'processed')

@@ -1,5 +1,7 @@
+import calendar
 import logging
 import os
+import re
 import secrets
 import shutil
 import tempfile
@@ -11,6 +13,7 @@ from django.contrib import messages
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.decorators import login_required
 from django.core.paginator import Paginator
+from django.db import transaction
 from django.http import FileResponse, Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
@@ -29,8 +32,10 @@ from core.models import (
     UserSettings,
 )
 from core.scheduler import ensure_daily_dose_records, notify_caregivers
+from core.time_utils import india_today
 
 logger = logging.getLogger(__name__)
+OCR_REVIEW_CONFIDENCE_THRESHOLD = 80.0
 
 
 def _parse_date(value: str, default=None):
@@ -354,74 +359,264 @@ def prescription_result(request, rx_id):
     return render(request, 'prescriptions/result.html', {'rx': rx, 'candidates': candidates, 'ocr_meta': ocr_meta})
 
 
+def _duration_end_date(value, start_date):
+    if not value:
+        return None, None
+
+    match = re.fullmatch(
+        r'\s*(?:for\s+)?(\d+)\s*(days?|weeks?|months?)\s*',
+        value,
+        re.IGNORECASE,
+    )
+    if not match:
+        return None, 'Enter a duration such as 10 days, 2 weeks, or 1 month.'
+
+    amount_text = match.group(1)
+    if len(amount_text) > 4:
+        return None, 'Duration must be between 1 day and 10 years.'
+    amount = int(amount_text)
+    unit = match.group(2).lower()
+    if amount < 1 or amount > 3650:
+        return None, 'Duration must be between 1 day and 10 years.'
+    if unit.startswith('day'):
+        return start_date + timedelta(days=amount), None
+    if unit.startswith('week'):
+        return start_date + timedelta(weeks=amount), None
+
+    month_index = start_date.month - 1 + amount
+    year = start_date.year + month_index // 12
+    month = month_index % 12 + 1
+    day = min(start_date.day, calendar.monthrange(year, month)[1])
+    return date(year, month, day), None
+
+
 @login_required
 def prescription_verify(request, rx_id):
+    from core.medicine_matcher import match_medicine_candidates
     from core.ocr_service import parse_prescription_text
 
-    rx = get_object_or_404(Prescription, id=rx_id, user=request.user)
-    if request.method == 'POST':
-        names = request.POST.getlist('medicine_name')
-        dosages = request.POST.getlist('dosage')
-        frequencies = request.POST.getlist('frequency')
-        food_instructions = request.POST.getlist('food_instruction')
-        mornings = request.POST.getlist('morning_time')
-        afternoons = request.POST.getlist('afternoon_time')
-        nights = request.POST.getlist('night_time')
-        notes_list = request.POST.getlist('additional_instructions')
+    ocr_meta = request.session.get(f'rx_meta_{rx_id}', {})
+    candidates = parse_prescription_text(
+        Prescription.objects.filter(id=rx_id, user=request.user)
+        .values_list('extracted_text', flat=True)
+        .first()
+        or ''
+    )
 
-        saved_count = 0
-        for idx, name in enumerate(names):
-            med_name = name.strip()
-            dosage = dosages[idx].strip() if idx < len(dosages) else ''
-            if not med_name or not dosage:
-                continue
-            freq = frequencies[idx].strip() if idx < len(frequencies) and frequencies[idx].strip() else 'As directed'
-            food = food_instructions[idx] if idx < len(food_instructions) else 'after_food'
-            notes = notes_list[idx].strip() if idx < len(notes_list) else ''
+    def candidate_for_index(value):
+        try:
+            index = int(value)
+        except (TypeError, ValueError):
+            return None
+        return candidates[index] if 0 <= index < len(candidates) else None
 
-            med = Medicine.objects.create(
-                user=request.user,
-                prescription=rx,
-                medicine_name=med_name,
-                dosage=dosage,
-                frequency=freq,
-                food_instruction=food,
-                start_date=date.today(),
-                end_date=date.today() + timedelta(days=30),
-                additional_instructions=notes,
-                is_active=True,
-            )
-            m_time = mornings[idx].strip() if idx < len(mornings) else ''
-            a_time = afternoons[idx].strip() if idx < len(afternoons) else ''
-            n_time = nights[idx].strip() if idx < len(nights) else ''
-            seen_times = set()
-            for label, t_val in (('morning', m_time), ('afternoon', a_time), ('night', n_time)):
-                if t_val and t_val not in seen_times:
-                    seen_times.add(t_val)
-                    MedicineSchedule.objects.create(
-                        medicine=med, period_label=label, scheduled_time=t_val, reminder_enabled=True
-                    )
-            saved_count += 1
-
-        if saved_count == 0:
-            messages.error(request, 'Please provide at least one valid medicine name and dosage before confirming.')
-            return redirect('prescription_verify', rx_id=rx.id)
-
-        rx.processing_status = 'verified'
-        rx.save(update_fields=['processing_status'])
-        from core.models import AuditLog
-        AuditLog.objects.create(
-            user=request.user,
-            action='medicine_verified_and_saved',
-            target_type='Prescription',
-            target_id=str(rx.id),
-            ip_address=request.META.get('REMOTE_ADDR'),
+    def build_row(values, index, kind='manual', errors=None):
+        candidate = candidate_for_index(index)
+        match_info = match_medicine_candidates(
+            values.get('medicine_name', ''),
+            values.get('dosage', ''),
         )
-        messages.success(request, f'{saved_count} verified medicine(s) added to your schedule.')
+        suggestions = match_info['suggestions']
+        uncertain_fields = list(candidate['uncertain_fields']) if candidate is not None else []
+        verification_status = match_info['verification_status']
+        confidence = None
+        if candidate is not None:
+            for line in ocr_meta.get('line_crops', []):
+                if line.get('text', '').strip() == candidate['raw_line']:
+                    confidence = line.get('confidence')
+                    break
+        low_confidence = (
+            isinstance(confidence, (int, float))
+            and confidence < OCR_REVIEW_CONFIDENCE_THRESHOLD
+        )
+        if low_confidence:
+            for field in ('medicine_name', 'dosage', 'frequency', 'duration'):
+                if field not in uncertain_fields:
+                    uncertain_fields.append(field)
+        if verification_status != 'READY FOR REVIEW' and 'medicine_name' not in uncertain_fields:
+            uncertain_fields.append('medicine_name')
+        return {
+            **values,
+            'row_kind': kind,
+            'candidate_index': str(index) if candidate is not None else '',
+            'raw_line': candidate['raw_line'] if candidate is not None else '',
+            'uncertain_fields': uncertain_fields,
+            'verification_status': verification_status,
+            'ocr_confidence': confidence,
+            'low_confidence': low_confidence,
+            'suggestions': suggestions,
+            'errors': errors or {},
+        }
+
+    if request.method == 'POST':
+        with transaction.atomic():
+            rx = get_object_or_404(
+                Prescription.objects.select_for_update(),
+                id=rx_id,
+                user=request.user,
+            )
+            if rx.processing_status == 'verified':
+                messages.info(request, 'This prescription has already been confirmed.')
+                return redirect('medicines_index')
+
+            submitted_fields = (
+                'medicine_name',
+                'dosage',
+                'frequency',
+                'duration',
+                'food_instruction',
+                'morning_time',
+                'afternoon_time',
+                'night_time',
+                'additional_instructions',
+                'row_kind',
+                'candidate_index',
+            )
+            submitted = {
+                field: request.POST.getlist(field)
+                for field in submitted_fields
+            }
+            row_count = max((len(values) for values in submitted.values()), default=0)
+            rows = []
+            general_errors = []
+            validated_rows = []
+            start_date = india_today()
+
+            if row_count == 0:
+                general_errors.append('Add at least one medicine row before confirming.')
+
+            for index in range(row_count):
+                values = {
+                    field: submitted[field][index].strip()
+                    if index < len(submitted[field])
+                    else ''
+                    for field in submitted_fields
+                    if field not in {'row_kind', 'candidate_index'}
+                }
+                kind = submitted['row_kind'][index] if index < len(submitted['row_kind']) else 'manual'
+                candidate_index = (
+                    submitted['candidate_index'][index]
+                    if index < len(submitted['candidate_index'])
+                    else ''
+                )
+                field_errors = {}
+
+                for field, label, max_length in (
+                    ('medicine_name', 'Medicine name', 150),
+                    ('dosage', 'Strength / dosage', 80),
+                    ('frequency', 'Frequency', 80),
+                ):
+                    if not values[field]:
+                        field_errors[field] = f'{label} is required.'
+                    elif len(values[field]) > max_length:
+                        field_errors[field] = f'{label} must be {max_length} characters or fewer.'
+
+                if values['food_instruction'] not in dict(Medicine.FOOD_CHOICES):
+                    field_errors['food_instruction'] = 'Choose a valid food instruction.'
+
+                parsed_times = {}
+                for field in ('morning_time', 'afternoon_time', 'night_time'):
+                    value = values[field]
+                    if value:
+                        try:
+                            datetime.strptime(value, '%H:%M')
+                        except ValueError:
+                            field_errors[field] = 'Enter a valid time.'
+                        else:
+                            parsed_times[field] = value
+
+                end_date, duration_error = _duration_end_date(values['duration'], start_date)
+                if duration_error:
+                    field_errors['duration'] = duration_error
+
+                rows.append(build_row(values, candidate_index, kind, field_errors))
+                if not field_errors:
+                    validated_rows.append({
+                        **values,
+                        'end_date': end_date,
+                        'parsed_times': parsed_times,
+                    })
+
+            if general_errors or any(row['errors'] for row in rows):
+                return render(
+                    request,
+                    'prescriptions/verify.html',
+                    {
+                        'rx': get_object_or_404(Prescription, id=rx_id, user=request.user),
+                        'rows': rows,
+                        'general_errors': general_errors,
+                        'ocr_meta': ocr_meta,
+                    },
+                )
+
+            for row in validated_rows:
+                medicine = Medicine.objects.create(
+                    user=request.user,
+                    prescription=rx,
+                    medicine_name=row['medicine_name'],
+                    dosage=row['dosage'],
+                    frequency=row['frequency'],
+                    food_instruction=row['food_instruction'],
+                    start_date=start_date,
+                    end_date=row['end_date'],
+                    additional_instructions=row['additional_instructions'],
+                    is_active=True,
+                )
+                seen_times = set()
+                for label, field in (
+                    ('morning', 'morning_time'),
+                    ('afternoon', 'afternoon_time'),
+                    ('night', 'night_time'),
+                ):
+                    scheduled_time = row['parsed_times'].get(field, '')
+                    if scheduled_time and scheduled_time not in seen_times:
+                        seen_times.add(scheduled_time)
+                        MedicineSchedule.objects.create(
+                            medicine=medicine,
+                            period_label=label,
+                            scheduled_time=scheduled_time,
+                            reminder_enabled=True,
+                        )
+
+            rx.processing_status = 'verified'
+            rx.save(update_fields=['processing_status'])
+            from core.models import AuditLog
+            AuditLog.objects.create(
+                user=request.user,
+                action='medicine_verified_and_saved',
+                target_type='Prescription',
+                target_id=str(rx.id),
+                ip_address=request.META.get('REMOTE_ADDR'),
+            )
+
+        messages.success(request, f'{len(validated_rows)} verified medicine(s) added to your schedule.')
         return redirect('medicines_index')
 
-    candidates = parse_prescription_text(rx.extracted_text or '')
-    return render(request, 'prescriptions/verify.html', {'rx': rx, 'candidates': candidates})
+    rx = get_object_or_404(Prescription, id=rx_id, user=request.user)
+    if rx.processing_status == 'verified':
+        messages.info(request, 'This prescription has already been confirmed.')
+        return redirect('medicines_index')
+
+    rows = []
+    for index, candidate in enumerate(candidates):
+        rows.append(build_row({
+            'medicine_name': candidate['medicine_name'],
+            'dosage': candidate['dosage'],
+            'frequency': candidate['frequency'],
+            'duration': candidate['duration'],
+            'food_instruction': candidate['food_instruction'],
+            'morning_time': '',
+            'afternoon_time': '',
+            'night_time': '',
+            'additional_instructions': '',
+        }, index, 'ocr'))
+
+    return render(request, 'prescriptions/verify.html', {
+        'rx': rx,
+        'rows': rows,
+        'general_errors': [],
+        'ocr_meta': ocr_meta,
+    })
 
 
 @login_required

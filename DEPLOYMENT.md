@@ -69,6 +69,10 @@ On the Windows machine that should send reminders, first install the project dep
 
 For a local no-SMS smoke test, set `DEBUG=True` and `TWILIO_TEST_MODE=True` in the task's environment; the command then records simulated attempts. Keep `TWILIO_TEST_MODE=False` only when intentionally enabling live Twilio sends. The command checks due reminders on each run and uses the same five-minute due window and database-backed delivery uniqueness described above.
 
+Create a separate task with the same trigger, interpreter, **Start in** directory, overlap setting, and database environment for missed-dose processing. Set **Add arguments** to `manage.py process_missed_doses`. This command only updates dose records and creates in-app caregiver notifications when the user has enabled missed-dose consent; it does not send SMS. It runs as a standalone management command and is not started by the Django web server.
+
+Missed-dose caregiver notifications are opt-in. The migration disables the former default-on preference for existing accounts because the stored value does not show whether a user explicitly consented. Users can opt in again in **Settings**.
+
 The web service applies the additive reminder migrations during its normal Docker startup. The Cron Job should use the deployed image after those migrations have completed. To simulate locally without provider calls, set `DEBUG=True` and explicitly set `TWILIO_TEST_MODE=True`; the test-only code is shown in the page. Automated tests mock the Twilio API and never send SMS. For a live OTP or SMS test, configure valid Twilio credentials, the Verify Service SID, and the Messaging Service SID (or fallback phone number), verify your number, enable SMS consent, and set `TWILIO_TEST_MODE=False`; real Twilio/carrier charges may apply.
 
 ## OCR on Windows

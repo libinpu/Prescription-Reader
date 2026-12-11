@@ -1,7 +1,7 @@
 import io
 import re
 import uuid
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from io import StringIO
 from types import SimpleNamespace
@@ -23,12 +23,14 @@ from core.models import (
     Medicine,
     MedicineReminder,
     MedicineSchedule,
+    Notification,
     NotificationPreferences,
     PhoneVerification,
     ReminderNotificationDelivery,
     Prescription,
     ReminderNotificationLog,
     User,
+    UserSettings,
 )
 from core.ocr_service import check_tesseract_status, extract_text_from_image, parse_prescription_text
 from core.reminder_services import (
@@ -1454,3 +1456,111 @@ class TwilioMedicineReminderTests(TestCase):
         self.assertEqual(accepted.status_code, 204)
         log.refresh_from_db()
         self.assertEqual(log.status, 'delivered')
+
+
+class MissedDoseManagementCommandTests(TestCase):
+    def setUp(self):
+        self.now = datetime(2026, 12, 11, 12, 0)
+        self.user = User.objects.create_user(
+            email='missed-dose-user@example.com',
+            name='Missed Dose User',
+            phone='9876543010',
+            password='secret123',
+        )
+        self.caregiver = User.objects.create_user(
+            email='missed-dose-caregiver@example.com',
+            name='Missed Dose Caregiver',
+            phone='9876543011',
+            password='secret123',
+            role='caregiver',
+        )
+        self.medicine = Medicine.objects.create(
+            user=self.user,
+            medicine_name='Test medicine',
+            dosage='1 tablet',
+            frequency='Daily',
+            start_date=self.now.date(),
+        )
+        MedicineSchedule.objects.create(medicine=self.medicine, scheduled_time='10:00')
+        self.dose = DoseRecord.objects.create(
+            user=self.user,
+            medicine=self.medicine,
+            scheduled_date=self.now.date(),
+            scheduled_time='10:00',
+        )
+        CaregiverLink.objects.create(
+            elderly_user=self.user,
+            caregiver_user=self.caregiver,
+            invitation_code='MISSEDDOSE1',
+            status='approved',
+        )
+        self.user_settings = UserSettings.objects.get(user=self.user)
+        self.user_settings.reminder_grace_period = 30
+        self.user_settings.save(update_fields=['reminder_grace_period'])
+
+    def _run_command(self):
+        output = StringIO()
+        with patch('core.scheduler.india_now_naive', return_value=self.now):
+            call_command('process_missed_doses', stdout=output)
+        return output.getvalue()
+
+    @patch('core.reminder_services.send_message')
+    def test_command_marks_and_notifies_once_after_explicit_consent(self, send_mock):
+        self.user_settings.notify_caregiver_on_missed = True
+        self.user_settings.save(update_fields=['notify_caregiver_on_missed'])
+
+        first_output = self._run_command()
+        self.dose.refresh_from_db()
+        first_reminder_timestamp = self.dose.reminder_sent_at
+        notification_filter = {
+            'recipient': self.caregiver,
+            'dose_record': self.dose,
+            'notification_type': 'dose_unacknowledged',
+        }
+
+        self.assertEqual(self.dose.status, 'unacknowledged')
+        self.assertEqual(first_reminder_timestamp, self.now)
+        self.assertEqual(Notification.objects.filter(**notification_filter).count(), 1)
+        self.assertIn('marked unacknowledged: 1', first_output)
+
+        second_output = self._run_command()
+        self.dose.refresh_from_db()
+        self.assertEqual(self.dose.status, 'unacknowledged')
+        self.assertEqual(self.dose.reminder_sent_at, first_reminder_timestamp)
+        self.assertEqual(Notification.objects.filter(**notification_filter).count(), 1)
+        self.assertIn('marked unacknowledged: 0', second_output)
+        send_mock.assert_not_called()
+
+    @patch('core.reminder_services.send_message')
+    def test_command_does_not_notify_when_consent_is_off(self, send_mock):
+        self.assertFalse(self.user_settings.notify_caregiver_on_missed)
+
+        self._run_command()
+
+        self.dose.refresh_from_db()
+        self.assertEqual(self.dose.status, 'unacknowledged')
+        self.assertFalse(
+            Notification.objects.filter(
+                recipient=self.caregiver,
+                dose_record=self.dose,
+                notification_type='dose_unacknowledged',
+            ).exists()
+        )
+        send_mock.assert_not_called()
+
+    @patch('core.reminder_services.send_message')
+    def test_command_does_not_notify_when_consent_setting_is_missing(self, send_mock):
+        self.user_settings.delete()
+
+        self._run_command()
+
+        self.dose.refresh_from_db()
+        self.assertEqual(self.dose.status, 'unacknowledged')
+        self.assertFalse(
+            Notification.objects.filter(
+                recipient=self.caregiver,
+                dose_record=self.dose,
+                notification_type='dose_unacknowledged',
+            ).exists()
+        )
+        send_mock.assert_not_called()

@@ -334,7 +334,7 @@ class UserSettings(models.Model):
     language = models.CharField(max_length=10, default='en')
     notify_caregiver_on_taken = models.BooleanField(default=False)
     notify_caregiver_on_not_taken = models.BooleanField(default=True)
-    notify_caregiver_on_missed = models.BooleanField(default=True)
+    notify_caregiver_on_missed = models.BooleanField(default=False)
     voice_reminders_enabled = models.BooleanField(default=True)
     browser_notifications_enabled = models.BooleanField(default=True)
     reminder_grace_period = models.IntegerField(default=30)

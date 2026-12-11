@@ -34,6 +34,7 @@ urlpatterns = [
     path('medicines/<int:med_id>/edit/', views.medicines_edit, name='medicines_edit'),
     path('medicines/<int:med_id>/toggle/', views.medicines_toggle, name='medicines_toggle'),
     path('medicines/<int:med_id>/delete/', views.medicines_delete, name='medicines_delete'),
+    path('medicines/<int:med_id>/restore/', views.medicines_restore, name='medicines_restore'),
 
     path('inventory/', inventory_views.inventory_index, name='inventory_index'),
     path('inventory/add/', inventory_views.inventory_add, name='inventory_add'),
@@ -44,6 +45,7 @@ urlpatterns = [
     path('reminders/', views.reminders_index, name='reminders_index'),
     path('reminders/due/', views.reminders_due_api, name='reminders_due_api'),
     path('reminders/confirm/<int:dose_id>/', views.confirm_dose, name='confirm_dose'),
+    path('reminders/undo/<int:dose_id>/', views.undo_dose, name='undo_dose'),
     path('reminders/snooze/<int:dose_id>/', views.snooze_dose, name='snooze_dose'),
     path('medicine-reminders/', reminder_views.reminder_dashboard, name='automatic_reminders'),
     path(

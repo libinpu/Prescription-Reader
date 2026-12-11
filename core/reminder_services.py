@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 from django.conf import settings
 from django.contrib.auth.hashers import check_password, make_password
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import F, Q
 
 from core.models import (
     Medicine,
@@ -158,6 +158,14 @@ def record_delivery_status(reminder_id, occurrence_at, channel, status, retryabl
 
 
 def _deliver_channel(reminder, occurrence_at, channel, dry_run=False):
+    if reminder.medicine_id and not Medicine.objects.filter(
+        id=reminder.medicine_id,
+        user_id=reminder.user_id,
+        is_active=True,
+        is_archived=False,
+    ).exists():
+        return 'skipped'
+
     if dry_run:
         return 'dry_run'
 
@@ -277,7 +285,14 @@ def process_due_reminders(now=None, dry_run=False):
         is_paused=False,
         is_deleted=False,
         start_date__lte=today,
-    ).filter(Q(end_date__isnull=True) | Q(end_date__gte=today)).select_related('user')
+    ).filter(Q(end_date__isnull=True) | Q(end_date__gte=today)).filter(
+        Q(medicine__isnull=True)
+        | Q(
+            medicine__user_id=F('user_id'),
+            medicine__is_active=True,
+            medicine__is_archived=False,
+        )
+    ).select_related('user', 'medicine')
 
     for reminder in reminders.iterator():
         if reminder.frequency == 'weekdays' and today.weekday() not in reminder.weekdays:

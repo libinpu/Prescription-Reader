@@ -8,123 +8,193 @@
     <title>{% block title %}{{ t.app_name }}{% endblock %}</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Malayalam:wght@400;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Malayalam:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
-    <link href="{% static 'css/style.css' %}" rel="stylesheet">
+    <link href="{% static 'css/app.css' %}" rel="stylesheet">
 </head>
 <body>
 {% if user.is_authenticated %}
-<header class="webapp-header sticky-top">
-    <div class="container py-2 d-flex flex-wrap align-items-center justify-content-between gap-2">
-        <a class="d-flex align-items-center gap-2 fw-bold text-decoration-none fs-5" style="color: var(--primary-teal);" href="{% url 'dashboard' %}">
-            <i class="bi bi-heart-pulse-fill"></i>
-            <span>{{ t.app_name }}</span>
+<aside class="app-sidebar">
+    <a class="brand" href="{% url 'dashboard' %}">
+        <i class="bi bi-heart-pulse-fill" aria-hidden="true"></i>
+        <span>{{ t.app_name }}</span>
+    </a>
+    <nav class="nav flex-column" aria-label="{{ t.primary_navigation }}">
+        <a class="nav-link {% if request.resolver_match.url_name == 'dashboard' or request.resolver_match.url_name == 'caregiver_dashboard' %}active{% endif %}" href="{% url 'dashboard' %}">
+            <i class="bi bi-grid-1x2" aria-hidden="true"></i><span>{{ t.nav_dashboard }}</span>
         </a>
-        <nav class="nav align-items-center gap-1 flex-wrap">
-            <a class="nav-link" href="{% url 'dashboard' %}"><i class="bi bi-house-heart me-1"></i>{{ t.nav_dashboard }}</a>
-            {% if user.is_elderly %}
-                <a class="nav-link" href="{% url 'prescription_upload' %}"><i class="bi bi-camera me-1"></i>{{ t.nav_upload_rx }}</a>
-                <a class="nav-link" href="{% url 'medicines_index' %}"><i class="bi bi-capsule me-1"></i>{{ t.nav_medicines }}</a>
-                <a class="nav-link" href="{% url 'reminders_index' %}"><i class="bi bi-alarm me-1"></i>{{ t.nav_reminders }}</a>
-                <a class="nav-link" href="{% url 'history_index' %}"><i class="bi bi-clock-history me-1"></i>{{ t.nav_history }}</a>
-                <div class="nav-item dropdown">
-                    <a class="nav-link dropdown-toggle" href="#" role="button" data-bs-toggle="dropdown">More</a>
-                    <ul class="dropdown-menu">
-                        <li><a class="dropdown-item" href="{% url 'patients_index' %}">Patients</a></li>
-                        <li><a class="dropdown-item" href="{% url 'appointments_index' %}">Appointments</a></li>
-                        <li><a class="dropdown-item" href="{% url 'reports_index' %}">Reports &amp; CSV</a></li>
-                        <li><a class="dropdown-item" href="{% url 'support_index' %}">Support</a></li>
-                    </ul>
-                </div>
-            {% endif %}
-            <a class="nav-link" href="{% url 'automatic_reminders' %}"><i class="bi bi-chat-dots me-1"></i>SMS reminders</a>
-            <a class="nav-link" href="{% url 'inventory_index' %}"><i class="bi bi-box-seam me-1"></i>Stock</a>
-            <a class="nav-link" href="{% url 'caregivers_index' %}"><i class="bi bi-people me-1"></i>{{ t.nav_caregivers }}</a>
-            <a class="nav-link" href="{% url 'notifications' %}">
-                <i class="bi bi-bell me-1"></i>
-                {% if unread_notifications_count > 0 %}
-                    <span class="badge bg-danger rounded-pill">{{ unread_notifications_count }}</span>
-                {% endif %}
+        <a class="nav-link {% if request.resolver_match.url_name == 'prescriptions_index' or request.resolver_match.url_name == 'prescription_upload' or request.resolver_match.url_name == 'prescription_result' or request.resolver_match.url_name == 'prescription_verify' %}active{% endif %}" href="{% url 'prescription_upload' %}">
+            <i class="bi bi-cloud-arrow-up" aria-hidden="true"></i><span>{{ t.nav_upload_short }}</span>
+        </a>
+        <a class="nav-link {% if request.resolver_match.url_name == 'medicines_index' or request.resolver_match.url_name == 'medicines_add' or request.resolver_match.url_name == 'medicines_edit' or request.resolver_match.url_name == 'medicines_schedule' %}active{% endif %}" href="{% url 'medicines_index' %}">
+            <i class="bi bi-capsule" aria-hidden="true"></i><span>{{ t.nav_medicines }}</span>
+        </a>
+        <a class="nav-link {% if request.resolver_match.url_name == 'reminders_index' %}active{% endif %}" href="{% url 'reminders_index' %}">
+            <i class="bi bi-alarm" aria-hidden="true"></i><span>{{ t.nav_reminders }}</span>
+        </a>
+        <a class="nav-link {% if request.resolver_match.url_name == 'history_index' %}active{% endif %}" href="{% url 'history_index' %}">
+            <i class="bi bi-clock-history" aria-hidden="true"></i><span>{{ t.nav_history }}</span>
+        </a>
+        <a class="nav-link {% if 'inventory' in request.resolver_match.url_name %}active{% endif %}" href="{% url 'inventory_index' %}">
+            <i class="bi bi-box-seam" aria-hidden="true"></i><span>{{ t.nav_stock }}</span>
+        </a>
+        <a class="nav-link {% if 'caregiver' in request.resolver_match.url_name %}active{% endif %}" href="{% url 'caregivers_index' %}">
+            <i class="bi bi-people" aria-hidden="true"></i><span>{{ t.nav_caregivers }}</span>
+        </a>
+        <a class="nav-link {% if request.resolver_match.url_name == 'automatic_reminders' or request.resolver_match.url_name == 'medicine_reminder_history' or request.resolver_match.url_name == 'medicine_reminder_add' or request.resolver_match.url_name == 'medicine_reminder_edit' or request.resolver_match.url_name == 'notification_preferences' %}active{% endif %}" href="{% url 'automatic_reminders' %}">
+            <i class="bi bi-chat-dots" aria-hidden="true"></i><span>{{ t.nav_sms_reminders }}</span>
+        </a>
+        <a class="nav-link {% if request.resolver_match.url_name == 'settings' %}active{% endif %}" href="{% url 'settings' %}">
+            <i class="bi bi-gear" aria-hidden="true"></i><span>{{ t.nav_settings }}</span>
+        </a>
+    </nav>
+</aside>
+<div class="app-main">
+    <header class="app-topbar">
+        <h1 class="page-title">{{ page_title }}</h1>
+        <div class="top-actions">
+            <a href="{% url 'sos_view' %}" class="btn btn-danger btn-sos">
+                <i class="bi bi-exclamation-octagon-fill" aria-hidden="true"></i><span>{{ t.sos }}</span>
             </a>
-        </nav>
-        <div class="d-flex align-items-center gap-2 text-nowrap">
-            <a href="{% url 'sos_view' %}" class="btn btn-danger btn-sm fw-bold px-3 rounded-pill"><i class="bi bi-exclamation-octagon-fill me-1"></i>SOS</a>
-            <button type="button" id="themeToggleBtn" class="btn btn-outline-secondary btn-sm rounded-pill" title="Toggle Dark/Light Mode" onclick="toggleTheme()">
-                <i class="bi bi-moon-stars"></i>
+            <a href="{% url 'notifications' %}" class="btn btn-outline-secondary icon-button notification-button" aria-label="{{ t.nav_notifications }}">
+                <i class="bi bi-bell" aria-hidden="true"></i>
+                {% if unread_notifications_count > 0 %}<span class="notification-count">{{ unread_notifications_count }}</span>{% endif %}
+            </a>
+            <div class="language-switch" role="group" aria-label="{{ t.language }}">
+                <a href="{% url 'set_language' 'en' %}" class="{% if current_lang == 'en' %}active{% endif %}">EN</a>
+                <a href="{% url 'set_language' 'ml' %}" class="{% if current_lang == 'ml' %}active{% endif %}">മലയാളം</a>
+            </div>
+            <button type="button" class="btn btn-outline-secondary icon-button" id="themeToggleBtn" title="{{ t.toggle_theme }}" aria-label="{{ t.toggle_theme }}" onclick="toggleTheme()">
+                <i class="bi bi-moon-stars" aria-hidden="true"></i>
             </button>
-            <div class="btn-group btn-group-sm" role="group" aria-label="Language">
-                <a href="{% url 'set_language' 'en' %}" class="btn {% if current_lang == 'en' %}btn-dark fw-bold{% else %}btn-outline-secondary{% endif %}">EN</a>
-                <a href="{% url 'set_language' 'ml' %}" class="btn {% if current_lang == 'ml' %}btn-dark fw-bold{% else %}btn-outline-secondary{% endif %}">മലയാളം</a>
+            <div class="dropdown">
+                <button class="btn btn-outline-secondary user-menu dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">
+                    <span class="user-avatar" aria-hidden="true">{{ user.name|default:user.email|first|upper }}</span>
+                    <span class="user-menu-name">{{ user.name|default:user.email }}</span>
+                </button>
+                <ul class="dropdown-menu dropdown-menu-end">
+                    <li><a class="dropdown-item" href="{% url 'profile' %}"><i class="bi bi-person me-2" aria-hidden="true"></i>{{ t.nav_profile }}</a></li>
+                    <li><a class="dropdown-item" href="{% url 'settings' %}"><i class="bi bi-gear me-2" aria-hidden="true"></i>{{ t.nav_settings }}</a></li>
+                    <li><hr class="dropdown-divider"></li>
+                    <li>
+                        <form method="POST" action="{% url 'logout' %}">
+                            {% csrf_token %}
+                            <button type="submit" class="dropdown-item text-danger"><i class="bi bi-box-arrow-right me-2" aria-hidden="true"></i>{{ t.nav_logout }}</button>
+                        </form>
+                    </li>
+                </ul>
             </div>
-            <a href="{% url 'settings' %}" class="btn btn-outline-secondary btn-sm rounded-pill" title="{{ t.nav_settings }}"><i class="bi bi-gear"></i></a>
-            <form method="POST" action="{% url 'logout' %}" class="d-inline">
-                {% csrf_token %}
-                <button type="submit" class="btn btn-outline-danger btn-sm rounded-pill fw-semibold">{{ t.nav_logout }}</button>
-            </form>
         </div>
-    </div>
-</header>
-
+    </header>
 {% else %}
-<nav class="navbar navbar-expand-lg navbar-dark navbar-healthcare sticky-top">
-    <div class="container">
-        <a class="navbar-brand d-flex align-items-center gap-2 fw-bold" href="{% url 'landing' %}">
-            <i class="bi bi-heart-pulse-fill text-info"></i>
-            <span>{{ t.app_name }}</span>
+<div class="public-shell">
+    <header class="public-topbar">
+        <a class="public-brand" href="{% url 'landing' %}">
+            <i class="bi bi-heart-pulse-fill" aria-hidden="true"></i><span>{{ t.app_name }}</span>
         </a>
-        <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#mainNav">
-            <span class="navbar-toggler-icon"></span>
+        <button class="btn btn-outline-secondary icon-button public-nav-toggle d-lg-none" type="button" data-bs-toggle="collapse" data-bs-target="#publicNavigation" aria-controls="publicNavigation" aria-expanded="false" aria-label="{{ t.open_navigation }}">
+            <i class="bi bi-list" aria-hidden="true"></i>
         </button>
-        <div class="collapse navbar-collapse" id="mainNav">
-            <ul class="navbar-nav me-auto mb-2 mb-lg-0 text-nowrap">
-                <li class="nav-item"><a class="nav-link" href="{% url 'features' %}">Features</a></li>
-                <li class="nav-item"><a class="nav-link" href="{% url 'how_it_works' %}">How It Works</a></li>
-                <li class="nav-item"><a class="nav-link" href="{% url 'pricing' %}">Pricing</a></li>
-                <li class="nav-item"><a class="nav-link" href="{% url 'faq' %}">FAQ</a></li>
-                <li class="nav-item"><a class="nav-link" href="{% url 'contact' %}">Contact</a></li>
-            </ul>
-            <div class="d-flex align-items-center gap-2 text-nowrap">
-                <button type="button" id="themeToggleBtn" class="btn btn-outline-light btn-sm" onclick="toggleTheme()"><i class="bi bi-moon-stars"></i></button>
-                <div class="btn-group btn-group-sm" role="group">
-                    <a href="{% url 'set_language' 'en' %}" class="btn {% if current_lang == 'en' %}btn-light fw-bold{% else %}btn-outline-light{% endif %}">EN</a>
-                    <a href="{% url 'set_language' 'ml' %}" class="btn {% if current_lang == 'ml' %}btn-light fw-bold{% else %}btn-outline-light{% endif %}">മലയാളം</a>
+        <div class="public-navigation collapse d-lg-flex" id="publicNavigation">
+            <nav class="public-links" aria-label="{{ t.primary_navigation }}">
+                <a href="{% url 'features' %}">{{ t.features }}</a>
+                <a href="{% url 'how_it_works' %}">{{ t.how_it_works }}</a>
+                <a href="{% url 'pricing' %}">{{ t.pricing }}</a>
+                <a href="{% url 'faq' %}">{{ t.faq }}</a>
+                <a href="{% url 'contact' %}">{{ t.contact }}</a>
+            </nav>
+            <div class="public-actions">
+                <div class="language-switch" role="group" aria-label="{{ t.language }}">
+                    <a href="{% url 'set_language' 'en' %}" class="{% if current_lang == 'en' %}active{% endif %}">EN</a>
+                    <a href="{% url 'set_language' 'ml' %}" class="{% if current_lang == 'ml' %}active{% endif %}">മലയാളം</a>
                 </div>
-                <a href="{% url 'login' %}" class="btn btn-outline-light btn-sm">{{ t.nav_login }}</a>
-                <a href="{% url 'register' %}" class="btn btn-info btn-sm fw-semibold">{{ t.nav_register }}</a>
+                <button type="button" id="themeToggleBtn" class="btn btn-outline-secondary icon-button" title="{{ t.toggle_theme }}" aria-label="{{ t.toggle_theme }}" onclick="toggleTheme()"><i class="bi bi-moon-stars" aria-hidden="true"></i></button>
+                <a href="{% url 'login' %}" class="btn btn-outline-primary">{{ t.nav_login }}</a>
+                <a href="{% url 'register' %}" class="btn btn-primary-teal">{{ t.nav_register }}</a>
             </div>
         </div>
-    </div>
-</nav>
+    </header>
 {% endif %}
-
-<main class="container py-4 flex-grow-1">
+<main class="{% if user.is_authenticated %}app-content{% else %}public-content{% endif %}">
     {% if messages %}
         {% for message in messages %}
             <div class="alert alert-{% if message.tags == 'error' %}danger{% else %}{{ message.tags|default:'info' }}{% endif %} alert-dismissible fade show" role="alert">
                 {{ message }}
-                <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+                <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="{{ t.close }}"></button>
             </div>
         {% endfor %}
     {% endif %}
     {% if user.is_authenticated and user.is_elderly %}
-        <div id="live-reminder-container"></div>
+        <div id="live-reminder-container"
+            data-label-scheduled="{{ t.scheduled_time }}"
+            data-label-instructions="{{ t.instructions }}"
+            data-label-taken="{{ t.taken }}"
+            data-label-skipped="{{ t.not_taken }}"
+            data-label-snooze="{{ t.snooze }}"
+            data-label-reminder-title="{{ t.reminder_title }}"
+            data-label-reminder-body="{{ t.due_notification_body }}"
+            data-food-before="{{ t.before_food }}"
+            data-food-after="{{ t.after_food }}"
+            data-food-with="{{ t.with_food }}"
+            data-food-any="{{ t.any_time }}"></div>
     {% endif %}
     {% block content %}{% endblock %}
 </main>
-
-<footer class="border-top py-3 bg-white">
-    <div class="container d-flex flex-column flex-md-row justify-content-between align-items-center gap-2 small text-muted">
-        <div>&copy; {% now "Y" %} MediCare Elder. All rights reserved.</div>
-        <div class="d-flex gap-3">
-            <a href="{% url 'about' %}" class="text-decoration-none text-muted">About</a>
-            <a href="{% url 'pricing' %}" class="text-decoration-none text-muted">Pricing</a>
-            <a href="{% url 'privacy_policy' %}" class="text-decoration-none text-muted">Privacy Policy</a>
-            <a href="{% url 'terms' %}" class="text-decoration-none text-muted">Terms</a>
-            <a href="{% url 'contact' %}" class="text-decoration-none text-muted">Contact</a>
-        </div>
+{% if user.is_authenticated %}
+    <footer class="app-footer">
+        <span>&copy; {% now "Y" %} {{ t.app_name }}</span>
+        <nav aria-label="{{ t.footer_navigation }}">
+            <a href="{% url 'about' %}">{{ t.about }}</a>
+            <a href="{% url 'privacy_policy' %}">{{ t.privacy_policy }}</a>
+            <a href="{% url 'contact' %}">{{ t.contact }}</a>
+        </nav>
+    </footer>
+</div>
+<nav class="app-bottombar" aria-label="{{ t.mobile_navigation }}">
+    <a href="{% url 'dashboard' %}" class="{% if request.resolver_match.url_name == 'dashboard' or request.resolver_match.url_name == 'caregiver_dashboard' %}active{% endif %}">
+        <i class="bi bi-house" aria-hidden="true"></i><span>{{ t.nav_home }}</span>
+    </a>
+    <a href="{% url 'medicines_index' %}" class="{% if request.resolver_match.url_name == 'medicines_index' or request.resolver_match.url_name == 'medicines_add' or request.resolver_match.url_name == 'medicines_edit' or request.resolver_match.url_name == 'medicines_schedule' %}active{% endif %}">
+        <i class="bi bi-capsule" aria-hidden="true"></i><span>{{ t.nav_medicines_short }}</span>
+    </a>
+    <a href="{% url 'prescription_upload' %}" class="{% if request.resolver_match.url_name == 'prescription_upload' %}active{% endif %}">
+        <i class="bi bi-cloud-arrow-up" aria-hidden="true"></i><span>{{ t.nav_upload_short }}</span>
+    </a>
+    <a href="{% url 'history_index' %}" class="{% if request.resolver_match.url_name == 'history_index' %}active{% endif %}">
+        <i class="bi bi-clock-history" aria-hidden="true"></i><span>{{ t.nav_history }}</span>
+    </a>
+    <button type="button" data-bs-toggle="offcanvas" data-bs-target="#moreMenu" aria-controls="moreMenu">
+        <i class="bi bi-three-dots" aria-hidden="true"></i><span>{{ t.nav_more }}</span>
+    </button>
+</nav>
+<div class="offcanvas offcanvas-end app-more-menu" tabindex="-1" id="moreMenu" aria-labelledby="moreMenuTitle">
+    <div class="offcanvas-header">
+        <h2 class="offcanvas-title h5" id="moreMenuTitle">{{ t.nav_more }}</h2>
+        <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="{{ t.close }}"></button>
     </div>
-</footer>
+    <div class="offcanvas-body">
+        <nav class="nav flex-column" aria-label="{{ t.primary_navigation }}">
+            <a class="nav-link" href="{% url 'reminders_index' %}"><i class="bi bi-alarm" aria-hidden="true"></i>{{ t.nav_reminders }}</a>
+            <a class="nav-link" href="{% url 'inventory_index' %}"><i class="bi bi-box-seam" aria-hidden="true"></i>{{ t.nav_stock }}</a>
+            <a class="nav-link" href="{% url 'caregivers_index' %}"><i class="bi bi-people" aria-hidden="true"></i>{{ t.nav_caregivers }}</a>
+            <a class="nav-link" href="{% url 'automatic_reminders' %}"><i class="bi bi-chat-dots" aria-hidden="true"></i>{{ t.nav_sms_reminders }}</a>
+            <a class="nav-link" href="{% url 'settings' %}"><i class="bi bi-gear" aria-hidden="true"></i>{{ t.nav_settings }}</a>
+        </nav>
+    </div>
+</div>
+{% else %}
+    <footer class="public-footer">
+        <span>&copy; {% now "Y" %} {{ t.app_name }}</span>
+        <nav aria-label="{{ t.footer_navigation }}">
+            <a href="{% url 'about' %}">{{ t.about }}</a>
+            <a href="{% url 'privacy_policy' %}">{{ t.privacy_policy }}</a>
+            <a href="{% url 'terms' %}">{{ t.terms }}</a>
+            <a href="{% url 'contact' %}">{{ t.contact }}</a>
+        </nav>
+    </footer>
+</div>
+{% endif %}
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 <script>
 function toggleTheme() {

@@ -12,6 +12,10 @@
         </a>
     </div>
 </div>
+<div class="d-flex gap-2 mb-3">
+    <a href="{% url 'medicines_index' %}" class="btn {% if not show_archived %}btn-primary-teal{% else %}btn-outline-secondary{% endif %}">Current medicines</a>
+    <a href="{% url 'medicines_index' %}?archived=1" class="btn {% if show_archived %}btn-primary-teal{% else %}btn-outline-secondary{% endif %}">Archived medicines</a>
+</div>
 <div class="card-clean p-4">
     {% if medicines %}
         <div class="table-responsive">
@@ -34,24 +38,31 @@
                         <td>{{ med.frequency }} ({{ med.get_food_instruction_display }})</td>
                         <td>
                             {% for s in med.schedules.all %}
-                                <span class="badge bg-info text-dark">{{ s.get_period_label_display }} {{ s.scheduled_time }}</span>
+                                {% if s.reminder_enabled %}<span class="badge bg-info text-dark">{{ s.get_period_label_display }} {{ s.scheduled_time }}</span>{% endif %}
                             {% endfor %}
                         </td>
                         <td>
-                            <span class="badge {% if med.is_active %}bg-success{% else %}bg-secondary{% endif %}">
-                                {% if med.is_active %}Active{% else %}Inactive{% endif %}
+                            <span class="badge {% if med.is_archived %}bg-dark{% elif med.is_active %}bg-success{% else %}bg-secondary{% endif %}">
+                                {% if med.is_archived %}Archived{% elif med.is_active %}Active{% else %}Paused{% endif %}
                             </span>
                         </td>
                         <td class="d-flex flex-wrap gap-1">
                             <a href="{% url 'medicines_edit' med.id %}" class="btn btn-sm btn-outline-primary">{{ t.edit }}</a>
-                            <form method="POST" action="{% url 'medicines_toggle' med.id %}">
-                                {% csrf_token %}
-                                <button type="submit" class="btn btn-sm btn-outline-warning">{% if med.is_active %}Pause{% else %}Activate{% endif %}</button>
-                            </form>
-                            <form method="POST" action="{% url 'medicines_delete' med.id %}">
-                                {% csrf_token %}
-                                <button type="submit" class="btn btn-sm btn-outline-danger">{{ t.delete }}</button>
-                            </form>
+                            {% if med.is_archived %}
+                                <form method="POST" action="{% url 'medicines_restore' med.id %}">
+                                    {% csrf_token %}
+                                    <button type="submit" class="btn btn-sm btn-outline-success">Restore</button>
+                                </form>
+                            {% else %}
+                                <form method="POST" action="{% url 'medicines_toggle' med.id %}">
+                                    {% csrf_token %}
+                                    <button type="submit" class="btn btn-sm btn-outline-warning">{% if med.is_active %}Pause{% else %}Activate{% endif %}</button>
+                                </form>
+                                <form method="POST" action="{% url 'medicines_delete' med.id %}" onsubmit="return confirm('Archive this medicine? Its dose history will be retained.');">
+                                    {% csrf_token %}
+                                    <button type="submit" class="btn btn-sm btn-outline-danger">Archive</button>
+                                </form>
+                            {% endif %}
                         </td>
                     </tr>
                     {% endfor %}
@@ -59,7 +70,7 @@
             </table>
         </div>
     {% else %}
-        <p class="text-muted mb-0">No medicines added yet. Add a medicine manually or upload a prescription.</p>
+        <p class="text-muted mb-0">{% if show_archived %}No archived medicines.{% else %}No medicines added yet. Add a medicine manually or upload a prescription.{% endif %}</p>
     {% endif %}
 </div>
 {% endblock %}

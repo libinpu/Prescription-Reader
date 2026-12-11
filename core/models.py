@@ -97,6 +97,7 @@ class Medicine(models.Model):
     end_date = models.DateField(null=True, blank=True)
     additional_instructions = models.TextField(blank=True, default='')
     is_active = models.BooleanField(default=True)
+    is_archived = models.BooleanField(default=False, db_index=True)
     stock_quantity = models.IntegerField(default=0)
     refill_threshold = models.IntegerField(default=5)
     expiry_date = models.DateField(null=True, blank=True)
@@ -269,13 +270,20 @@ class DoseRecord(models.Model):
     STATUS_CHOICES = [
         ('pending', 'Pending'),
         ('taken', 'Taken'),
-        ('not_taken', 'Not Taken'),
+        ('not_taken', 'Skipped'),
         ('missed', 'Missed'),
         ('unacknowledged', 'Unacknowledged'),
     ]
 
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='dose_records')
     medicine = models.ForeignKey(Medicine, on_delete=models.CASCADE, related_name='dose_records')
+    schedule = models.ForeignKey(
+        MedicineSchedule,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='dose_records',
+    )
     scheduled_date = models.DateField(db_index=True)
     scheduled_time = models.CharField(max_length=5)
     status = models.CharField(max_length=30, choices=STATUS_CHOICES, default='pending')
@@ -288,7 +296,12 @@ class DoseRecord(models.Model):
             models.UniqueConstraint(
                 fields=['user', 'medicine', 'scheduled_date', 'scheduled_time'],
                 name='uq_user_med_date_time',
-            )
+            ),
+            models.UniqueConstraint(
+                fields=['user', 'medicine', 'schedule', 'scheduled_date'],
+                condition=Q(schedule__isnull=False),
+                name='uq_dose_schedule_day',
+            ),
         ]
 
     def __str__(self):
@@ -355,6 +368,13 @@ class MedicineReminder(models.Model):
     ]
 
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='medicine_reminders')
+    medicine = models.ForeignKey(
+        Medicine,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='sms_reminders',
+    )
     medicine_name = models.CharField(max_length=150)
     dosage = models.CharField(max_length=80)
     reminder_time = models.TimeField()

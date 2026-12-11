@@ -1,208 +1,217 @@
 {% extends "base.html" %}
 {% block title %}{{ t.nav_dashboard }} - {{ t.app_name }}{% endblock %}
 {% block content %}
-<div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center mb-4 gap-2">
+<section class="dashboard-welcome d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3 mb-4">
     <div>
-        <h2 class="fw-bold mb-1">{{ t.welcome }}, {{ user.name }}</h2>
-        <p class="text-muted mb-0">{{ t.today_date }}: <strong>{{ today|date:"F d, Y" }}</strong></p>
+        <p class="text-secondary fw-semibold mb-1">{{ t.greeting }}</p>
+        <h2 class="h2 mb-1">{{ t.welcome }}, {{ user.name }}</h2>
+        <p class="text-secondary mb-0">{{ today|date:"d/m/Y" }}</p>
     </div>
     <div class="d-flex flex-wrap gap-2">
         <a href="{% url 'prescription_upload' %}" class="btn btn-primary-teal btn-elder-lg">
-            <i class="bi bi-camera me-2"></i>{{ t.nav_upload_rx }}
+            <i class="bi bi-cloud-arrow-up me-2" aria-hidden="true"></i>{{ t.nav_upload_rx }}
         </a>
-        <a href="{% url 'medicines_add' %}" class="btn btn-outline-dark btn-elder-lg">
-            <i class="bi bi-plus-circle me-2"></i>{{ t.nav_add_medicine }}
+        <a href="{% url 'medicines_add' %}" class="btn btn-outline-primary btn-elder-lg">
+            <i class="bi bi-plus-lg me-2" aria-hidden="true"></i>{{ t.nav_add_medicine }}
         </a>
     </div>
-</div>
+</section>
 
-<div class="row g-3 mb-4">
-    <div class="col-6 col-lg-3">
-        <div class="card-clean stat-card p-3">
-            <div class="text-muted small">{{ t.total_medicines }}</div>
-            <div class="fs-2 fw-bold">{{ total_medicines }}</div>
-        </div>
+<section class="row g-3 mb-4" aria-label="{{ t.today_doses }}">
+    <div class="col-6 col-xl-3">
+        <article class="card-clean stat-card stat-success h-100">
+            <div class="text-secondary fw-semibold">{{ t.taken_today }}</div>
+            <div class="display-6 fw-bold mt-2">{{ completed_doses }}<span class="fs-4 text-secondary"> / {{ total_doses }}</span></div>
+            <div class="small text-secondary">{{ t.completed_doses }}</div>
+        </article>
     </div>
-    <div class="col-6 col-lg-3">
-        <div class="card-clean stat-card stat-success p-3">
-            <div class="text-muted small">{{ t.completed_doses }}</div>
-            <div class="fs-2 fw-bold text-success">{{ completed_doses }} / {{ total_doses }}</div>
-        </div>
+    <div class="col-6 col-xl-3">
+        <article class="card-clean stat-card stat-warning h-100">
+            <div class="text-secondary fw-semibold">{{ t.pending_doses }}</div>
+            <div class="display-6 fw-bold mt-2">{{ pending_doses }}</div>
+            <div class="small text-secondary">{{ t.today_doses }}</div>
+        </article>
     </div>
-    <div class="col-6 col-lg-3">
-        <div class="card-clean stat-card stat-warning p-3">
-            <div class="text-muted small">{{ t.pending_doses }}</div>
-            <div class="fs-2 fw-bold text-warning">{{ pending_doses }}</div>
-        </div>
+    <div class="col-6 col-xl-3">
+        <article class="card-clean stat-card stat-danger h-100">
+            <div class="text-secondary fw-semibold">{{ t.missed_doses }}</div>
+            <div class="display-6 fw-bold mt-2">{{ missed_doses }}</div>
+            <div class="small text-secondary">{{ t.today_doses }}</div>
+        </article>
     </div>
-    <div class="col-6 col-lg-3">
-        <div class="card-clean stat-card stat-danger p-3">
-            <div class="text-muted small">{{ t.missed_doses }}</div>
-            <div class="fs-2 fw-bold text-danger">{{ missed_doses }}</div>
+    {% if inventory_total_medicines %}
+        <div class="col-6 col-xl-3">
+            <article class="card-clean stat-card {% if inventory_low_stock_count %}stat-warning{% else %}stat-success{% endif %} h-100">
+                <div class="text-secondary fw-semibold">{{ t.low_stock }}</div>
+                <div class="display-6 fw-bold mt-2">{{ inventory_low_stock_count }}</div>
+                <a class="small" href="{% url 'inventory_index' %}">{{ t.manage_stock }}</a>
+            </article>
         </div>
-    </div>
-</div>
-
-<div class="card-clean p-3 p-md-4 mb-4">
-    <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3">
-        <div>
-            <h5 class="fw-bold mb-1"><i class="bi bi-phone me-2"></i>Medicine reminder notifications</h5>
-            {% if notification_preferences.phone_verified_at %}
-                <p class="text-muted mb-0">
-                    Verified number: {{ notification_preferences.phone_number }} ·
-                    SMS {% if notification_preferences.sms_enabled %}on{% else %}off{% endif %} ·
-                    WhatsApp {% if notification_preferences.whatsapp_enabled %}on{% else %}off{% endif %}
-                </p>
-            {% else %}
-                <p class="text-warning mb-0">No verified mobile number. Verify your number to receive SMS or WhatsApp reminders.</p>
-            {% endif %}
-        </div>
-        <a href="{% url 'notification_preferences' %}" class="btn btn-outline-primary">Notification settings</a>
-    </div>
-</div>
-
-<div class="card-clean p-4 mb-4">
-    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-        <div>
-            <h4 class="fw-bold mb-1"><i class="bi bi-box-seam me-2"></i>Medicine Stock</h4>
-            <p class="text-muted mb-0">Stock alerts are refreshed when you open this dashboard.</p>
-        </div>
-        <a href="{% url 'inventory_index' %}" class="btn btn-outline-primary">Manage inventory</a>
-    </div>
-    <div class="row g-3 mb-3">
-        <div class="col-6 col-lg-3">
-            <div class="border rounded p-3 h-100">
-                <div class="small text-muted">Inventory medicines</div>
-                <div class="fs-4 fw-bold">{{ inventory_total_medicines }}</div>
-            </div>
-        </div>
-        <div class="col-6 col-lg-3">
-            <div class="border rounded p-3 h-100">
-                <div class="small text-muted">Available batches</div>
-                <div class="fs-4 fw-bold">{{ inventory_available_batches }}</div>
-                <div class="small text-muted">
-                    {% for stock in inventory_stock_by_unit %}
-                        {{ stock.quantity|floatformat:-3 }} {{ stock.label }}{% if not forloop.last %} · {% endif %}
-                    {% empty %}No usable stock{% endfor %}
-                </div>
-            </div>
-        </div>
-        <div class="col-6 col-lg-3">
-            <div class="border rounded p-3 h-100">
-                <div class="small text-muted">Low-stock batches</div>
-                <div class="fs-4 fw-bold text-warning">{{ inventory_low_stock_count }}</div>
-            </div>
-        </div>
-        <div class="col-6 col-lg-3">
-            <div class="border rounded p-3 h-100">
-                <div class="small text-muted">Expiring soon / expired</div>
-                <div class="fs-4 fw-bold">
-                    <span class="text-warning">{{ inventory_expiring_soon_count }}</span>
-                    <span class="text-muted">/</span>
-                    <span class="text-danger">{{ inventory_expired_count }}</span>
-                </div>
-            </div>
-        </div>
-    </div>
-    {% if inventory_alerts %}
-        <h6 class="fw-bold">Stock notifications</h6>
-        <div class="d-grid gap-2">
-            {% for alert in inventory_alerts %}
-                <a class="alert {% if alert.alert_type == 'expired' %}alert-danger{% else %}alert-warning{% endif %} py-2 mb-0 text-decoration-none"
-                   href="{% url 'inventory_index' %}?status={% if alert.alert_type == 'low_stock' %}low_stock{% elif alert.alert_type == 'expired' %}expired{% elif alert.alert_type == 'expiring_7' %}expiring_7{% else %}expiring_30{% endif %}">
-                    <i class="bi bi-exclamation-circle me-1"></i>{{ alert.message }}
-                </a>
-            {% endfor %}
-        </div>
-    {% else %}
-        <p class="text-muted mb-0">No active stock or expiry alerts.</p>
     {% endif %}
-</div>
+</section>
 
-<div class="row g-4">
-    <div class="col-lg-8">
-        <div class="card-clean p-4">
-            <div class="d-flex justify-content-between align-items-center mb-3">
-                <h4 class="fw-bold mb-0"><i class="bi bi-calendar2-check me-2"></i>{{ t.today_schedule }}</h4>
-                <button type="button" class="btn btn-sm btn-outline-primary" onclick="requestNotificationPermission()">
-                    <i class="bi bi-bell me-1"></i>Enable Browser Alerts
+<div class="row g-4 align-items-start">
+    <section class="col-xl-8" aria-labelledby="todayTimelineTitle">
+        <div class="card-clean">
+            <div class="d-flex flex-column flex-sm-row justify-content-between align-items-sm-center gap-2 mb-3">
+                <div>
+                    <h2 class="h4 mb-1" id="todayTimelineTitle">{{ t.today_timeline }}</h2>
+                    <p class="text-secondary mb-0">{{ t.reminder_snooze_note }}</p>
+                </div>
+                <button type="button" class="btn btn-outline-primary" onclick="requestNotificationPermission()">
+                    <i class="bi bi-bell me-2" aria-hidden="true"></i>{{ t.browser_alerts }}
                 </button>
             </div>
+
             {% if today_doses %}
-                <div class="d-grid gap-3">
-                    {% for dose in today_doses %}
-                    <div class="border rounded p-3 d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3">
-                        <div>
-                            <div class="fw-bold fs-5">{{ dose.medicine.medicine_name }} <span class="text-muted fs-6">({{ dose.medicine.dosage }})</span></div>
-                            <div class="text-muted">
-                                <i class="bi bi-clock me-1"></i><strong>{{ dose.scheduled_time }}</strong> •
-                                {{ dose.medicine.get_food_instruction_display }}
-                                {% if dose.medicine.additional_instructions %}
-                                    • {{ dose.medicine.additional_instructions }}
-                                {% endif %}
+                {% for dose in today_doses %}
+                    <div class="dose-row">
+                        <span class="badge text-bg-warning dose-time-badge">{{ dose.scheduled_time }}</span>
+                        <div class="dose-info">
+                            <div class="dose-medicine-name">{{ dose.medicine.medicine_name }}</div>
+                            <div class="dose-details">
+                                {{ dose.medicine.dosage }} ·
+                                {% if dose.medicine.food_instruction == 'before_food' %}{{ t.before_food }}
+                                {% elif dose.medicine.food_instruction == 'after_food' %}{{ t.after_food }}
+                                {% elif dose.medicine.food_instruction == 'with_food' %}{{ t.with_food }}
+                                {% else %}{{ t.any_time }}{% endif %}
+                                {% if dose.medicine.additional_instructions %} · {{ dose.medicine.additional_instructions }}{% endif %}
                             </div>
                         </div>
-                        <div class="d-flex flex-wrap align-items-center gap-2">
-                            {% if dose.status == 'pending' %}
+                        <div class="dose-actions">
+                            {% if dose.status == 'pending' or dose.status == 'unacknowledged' or dose.status == 'missed' %}
                                 <form method="POST" action="{% url 'confirm_dose' dose.id %}">
                                     {% csrf_token %}
                                     <input type="hidden" name="action" value="taken">
-                                    <button type="submit" class="btn btn-taken px-4">{{ t.taken }}</button>
+                                    <button type="submit" class="btn btn-success">{{ t.taken }}</button>
                                 </form>
                                 <form method="POST" action="{% url 'confirm_dose' dose.id %}">
                                     {% csrf_token %}
                                     <input type="hidden" name="action" value="not_taken">
-                                    <button type="submit" class="btn btn-not-taken px-4">{{ t.not_taken }}</button>
+                                    <button type="submit" class="btn btn-outline-danger">{{ t.not_taken }}</button>
                                 </form>
+                                {% if dose.status == 'pending' %}
+                                    <form method="POST" action="{% url 'snooze_dose' dose.id %}">
+                                        {% csrf_token %}
+                                        <button type="submit" class="btn btn-outline-secondary">{{ t.snooze }}</button>
+                                    </form>
+                                {% endif %}
                             {% elif dose.status == 'taken' %}
-                                <span class="badge bg-success badge-status">{{ t.status_taken }}</span>
+                                <span class="badge bg-success">{{ t.status_taken }}</span>
+                                <form method="POST" action="{% url 'undo_dose' dose.id %}">
+                                    {% csrf_token %}
+                                    <button type="submit" class="btn btn-outline-secondary">{{ t.undo_taken }}</button>
+                                </form>
                             {% elif dose.status == 'not_taken' %}
-                                <span class="badge bg-danger badge-status">{{ t.status_not_taken }}</span>
+                                <span class="badge bg-secondary">{{ t.status_not_taken }}</span>
+                            {% elif dose.status == 'missed' %}
+                                <span class="badge bg-danger">{{ t.status_missed }}</span>
                             {% else %}
-                                <span class="badge bg-warning text-dark badge-status">{{ dose.get_status_display }}</span>
+                                <span class="badge bg-warning text-dark">{{ t.status_unacknowledged }}</span>
                             {% endif %}
                         </div>
                     </div>
+                {% endfor %}
+            {% else %}
+                <div class="empty-state">
+                    <i class="bi bi-calendar-check" aria-hidden="true"></i>
+                    <p class="mb-0">{{ t.no_medicines }}</p>
+                </div>
+            {% endif %}
+        </div>
+    </section>
+
+    <aside class="col-xl-4" aria-label="{{ t.alerts }}">
+        <section class="card-clean mb-4">
+            <div class="d-flex justify-content-between align-items-center gap-2 mb-3">
+                <h2 class="h4 mb-0">{{ t.alerts }}</h2>
+                <a href="{% url 'notifications' %}" class="btn btn-icon btn-outline-secondary" aria-label="{{ t.nav_notifications }}">
+                    <i class="bi bi-bell" aria-hidden="true"></i>
+                </a>
+            </div>
+            {% if inventory_alerts %}
+                <div class="d-grid gap-2">
+                    {% for alert in inventory_alerts %}
+                        <a class="alert {% if alert.alert_type == 'expired' %}alert-danger{% else %}alert-warning{% endif %} mb-0 text-decoration-none"
+                           href="{% url 'inventory_index' %}?status={% if alert.alert_type == 'low_stock' %}low_stock{% elif alert.alert_type == 'expired' %}expired{% elif alert.alert_type == 'expiring_7' %}expiring_7{% else %}expiring_30{% endif %}">
+                            <i class="bi bi-exclamation-circle me-2" aria-hidden="true"></i>{{ alert.message }}
+                        </a>
                     {% endfor %}
                 </div>
             {% else %}
-                <p class="text-muted mb-0">{{ t.no_medicines }}</p>
+                <div class="empty-state empty-state-compact">
+                    <i class="bi bi-check-circle" aria-hidden="true"></i>
+                    <p class="mb-0">{{ t.no_active_stock_alerts }}</p>
+                </div>
             {% endif %}
-        </div>
-    </div>
+            {% if inventory_total_medicines %}
+                <a href="{% url 'inventory_index' %}" class="btn btn-outline-primary w-100 mt-3">
+                    <i class="bi bi-box-seam me-2" aria-hidden="true"></i>{{ t.manage_stock }}
+                </a>
+            {% endif %}
+        </section>
 
-    <div class="col-lg-4">
-        <div class="card-clean p-4 mb-4">
-            <h5 class="fw-bold mb-2"><i class="bi bi-alarm me-2"></i>{{ t.next_reminder }}</h5>
-            {% if next_dose %}
-                <div class="fs-5 fw-bold text-primary">{{ next_dose.medicine.medicine_name }}</div>
-                <div>{{ next_dose.medicine.dosage }} at <strong>{{ next_dose.scheduled_time }}</strong></div>
-                <button type="button" class="btn btn-outline-secondary btn-sm mt-3" onclick="testVoiceReminder('{{ current_lang }}')">
-                    <i class="bi bi-volume-up me-1"></i>Test Voice Alert
-                </button>
+        <section class="card-clean mb-4">
+            <h2 class="h4 mb-3">{{ t.quick_actions }}</h2>
+            <div class="dashboard-quick-actions">
+                <a href="{% url 'prescription_upload' %}" class="btn btn-outline-primary">
+                    <i class="bi bi-cloud-arrow-up" aria-hidden="true"></i>{{ t.nav_upload_rx }}
+                </a>
+                <a href="{% url 'medicines_add' %}" class="btn btn-outline-primary">
+                    <i class="bi bi-plus-circle" aria-hidden="true"></i>{{ t.nav_add_medicine }}
+                </a>
+                <a href="{% url 'reminders_index' %}" class="btn btn-outline-primary">
+                    <i class="bi bi-alarm" aria-hidden="true"></i>{{ t.nav_reminders }}
+                </a>
+                <a href="{% url 'caregivers_index' %}" class="btn btn-outline-primary">
+                    <i class="bi bi-people" aria-hidden="true"></i>{{ t.nav_caregivers }}
+                </a>
+            </div>
+        </section>
+
+        <section class="card-clean mb-4">
+            <h2 class="h5 mb-2">{{ t.medicine_reminder_notifications }}</h2>
+            {% if notification_preferences.phone_verified_at %}
+                <p class="text-secondary mb-3">
+                    {{ t.verified_number }}: {{ notification_preferences.phone_number }}<br>
+                    {{ t.sms }}: {% if notification_preferences.sms_enabled %}{{ t.on }}{% else %}{{ t.off }}{% endif %} ·
+                    {{ t.whatsapp }}: {% if notification_preferences.whatsapp_enabled %}{{ t.on }}{% else %}{{ t.off }}{% endif %}
+                </p>
             {% else %}
-                <p class="text-muted mb-0">{{ t.no_upcoming }}</p>
+                <p class="text-secondary mb-3">{{ t.no_verified_number }}</p>
             {% endif %}
-        </div>
+            <a href="{% url 'notification_preferences' %}" class="btn btn-outline-secondary w-100">{{ t.notification_settings }}</a>
+        </section>
 
-        <div class="card-clean p-4">
-            <h5 class="fw-bold mb-3"><i class="bi bi-activity me-2"></i>{{ t.recent_activity }}</h5>
+        <section class="card-clean">
+            <div class="d-flex justify-content-between align-items-center gap-2 mb-2">
+                <h2 class="h4 mb-0">{{ t.recent_activity }}</h2>
+                <a href="{% url 'history_index' %}" class="btn btn-outline-secondary">{{ t.nav_history }}</a>
+            </div>
             {% if recent_activity %}
                 <ul class="list-group list-group-flush">
-                    {% for act in recent_activity %}
-                    <li class="list-group-item px-0 d-flex justify-content-between align-items-center">
-                        <div>
-                            <div class="fw-semibold">{{ act.medicine.medicine_name }}</div>
-                            <small class="text-muted">{{ act.scheduled_date }} • {{ act.scheduled_time }}</small>
-                        </div>
-                        <span class="badge {% if act.status == 'taken' %}bg-success{% else %}bg-danger{% endif %}">{{ act.get_status_display }}</span>
-                    </li>
+                    {% for activity in recent_activity %}
+                        <li class="list-group-item px-0 d-flex justify-content-between align-items-center gap-2">
+                            <div class="min-w-0">
+                                <div class="fw-semibold text-break">{{ activity.medicine.medicine_name }}</div>
+                                <small class="text-secondary">{{ activity.scheduled_date|date:"d/m/Y" }} · {{ activity.scheduled_time }}</small>
+                            </div>
+                            {% if activity.status == 'taken' %}
+                                <span class="badge bg-success">{{ t.status_taken }}</span>
+                            {% elif activity.status == 'not_taken' %}
+                                <span class="badge bg-secondary">{{ t.status_not_taken }}</span>
+                            {% elif activity.status == 'missed' %}
+                                <span class="badge bg-danger">{{ t.status_missed }}</span>
+                            {% else %}
+                                <span class="badge bg-warning text-dark">{{ t.status_unacknowledged }}</span>
+                            {% endif %}
+                        </li>
                     {% endfor %}
                 </ul>
             {% else %}
-                <p class="text-muted mb-0">No recent confirmations yet.</p>
+                <p class="text-secondary mb-0">{{ t.no_recent_confirmations }}</p>
             {% endif %}
-        </div>
-    </div>
+        </section>
+    </aside>
 </div>
 {% endblock %}

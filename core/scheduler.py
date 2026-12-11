@@ -1,13 +1,18 @@
 from datetime import date, datetime, timedelta
 from apscheduler.schedulers.background import BackgroundScheduler
 from django.db import transaction
+from django.db.models import Q
 from core.models import Medicine, DoseRecord, CaregiverLink, Notification, UserSettings
 from core.time_utils import INDIA_TIME_ZONE, india_now_naive
 
 
 def ensure_daily_dose_records(user_id: int, target_date: date) -> None:
     """Create pending DoseRecord rows for all active medicines scheduled on target_date."""
-    active_meds = Medicine.objects.filter(user_id=user_id, is_active=True).prefetch_related('schedules')
+    active_meds = Medicine.objects.filter(
+        user_id=user_id,
+        is_active=True,
+        is_archived=False,
+    ).prefetch_related('schedules')
     for med in active_meds:
         if med.start_date and target_date < med.start_date:
             continue
@@ -16,12 +21,34 @@ def ensure_daily_dose_records(user_id: int, target_date: date) -> None:
         for sched in med.schedules.all():
             if not sched.reminder_enabled:
                 continue
-            DoseRecord.objects.get_or_create(
+            existing = DoseRecord.objects.filter(
+                schedule=sched,
+                scheduled_date=target_date,
+            ).first()
+            if existing:
+                continue
+
+            existing_at_time = DoseRecord.objects.filter(
                 user_id=user_id,
                 medicine=med,
                 scheduled_date=target_date,
                 scheduled_time=sched.scheduled_time,
-                defaults={'status': 'pending'},
+            ).first()
+            if existing_at_time:
+                if existing_at_time.schedule_id is None:
+                    existing_at_time.schedule = sched
+                    existing_at_time.save(update_fields=['schedule'])
+                continue
+
+            DoseRecord.objects.get_or_create(
+                user_id=user_id,
+                medicine=med,
+                schedule=sched,
+                scheduled_date=target_date,
+                defaults={
+                    'scheduled_time': sched.scheduled_time,
+                    'status': 'pending',
+                },
             )
 
 
@@ -64,12 +91,21 @@ def process_due_reminders(now=None) -> dict:
         'caregiver_notifications_created': 0,
     }
 
-    active_user_ids = Medicine.objects.filter(is_active=True).values_list('user_id', flat=True).distinct()
+    active_user_ids = Medicine.objects.filter(
+        is_active=True,
+        is_archived=False,
+    ).values_list('user_id', flat=True).distinct()
     for uid in active_user_ids:
         ensure_daily_dose_records(uid, today)
 
     pending_dose_ids = list(
-        DoseRecord.objects.filter(scheduled_date=today, status='pending')
+        DoseRecord.objects.filter(
+            scheduled_date=today,
+            status='pending',
+            medicine__is_active=True,
+            medicine__is_archived=False,
+        )
+        .filter(Q(schedule__isnull=True) | Q(schedule__reminder_enabled=True))
         .values_list('id', flat=True)
     )
     summary['doses_checked'] = len(pending_dose_ids)
@@ -79,10 +115,20 @@ def process_due_reminders(now=None) -> dict:
             dose = (
                 DoseRecord.objects.select_for_update()
                 .select_related('user', 'medicine')
-                .filter(id=dose_id, scheduled_date=today, status='pending')
+                .filter(
+                    id=dose_id,
+                    scheduled_date=today,
+                    status='pending',
+                    medicine__is_active=True,
+                    medicine__is_archived=False,
+                )
+                .filter(Q(schedule__isnull=True) | Q(schedule__reminder_enabled=True))
                 .first()
             )
             if dose is None:
+                continue
+
+            if dose.snoozed_until and now_local < dose.snoozed_until:
                 continue
 
             scheduled_time = datetime.strptime(dose.scheduled_time, '%H:%M').time()

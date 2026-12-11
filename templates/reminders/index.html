@@ -2,43 +2,62 @@
 {% block title %}{{ t.nav_reminders }} - {{ t.app_name }}{% endblock %}
 {% block content %}
 <div class="d-flex justify-content-between align-items-center mb-4">
-    <h2 class="fw-bold mb-0"><i class="bi bi-alarm me-2"></i>{{ t.nav_reminders }} ({{ today|date:"Y-m-d" }})</h2>
+    <h2 class="fw-bold mb-0"><i class="bi bi-alarm me-2"></i>{{ t.nav_reminders }} ({{ today|date:"d/m/Y" }})</h2>
     <div class="d-flex gap-2">
-        <a href="{% url 'automatic_reminders' %}" class="btn btn-outline-primary"><i class="bi bi-chat-dots me-1"></i>Automatic SMS / WhatsApp</a>
+        <a href="{% url 'automatic_reminders' %}" class="btn btn-outline-primary"><i class="bi bi-chat-dots me-1"></i>{{ t.nav_sms_reminders }}</a>
         <button type="button" class="btn btn-outline-primary" onclick="testVoiceReminder('{{ current_lang }}')">
-            <i class="bi bi-volume-up me-1"></i>Test Voice Reminder
+        <i class="bi bi-volume-up me-1"></i>{{ t.test_voice_alert }}
         </button>
     </div>
 </div>
 <div class="card-clean p-4">
+    <p class="text-secondary">{{ t.reminder_snooze_note }}</p>
     {% if doses %}
         <div class="d-grid gap-3">
             {% for dose in doses %}
-            <div class="border rounded p-3 d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3">
-                <div>
+            <div class="dose-row">
+                <span class="badge text-bg-warning dose-time-badge">{{ dose.scheduled_time }}</span>
+                <div class="dose-info">
                     <div class="fw-bold fs-5">{{ dose.medicine.medicine_name }} — {{ dose.medicine.dosage }}</div>
-                    <div class="text-muted">Scheduled: <strong>{{ dose.scheduled_time }}</strong> • {{ dose.medicine.get_food_instruction_display }}</div>
+                    <div class="text-secondary">{{ t.scheduled_time }} ·
+                        {% if dose.medicine.food_instruction == 'before_food' %}{{ t.before_food }}
+                        {% elif dose.medicine.food_instruction == 'after_food' %}{{ t.after_food }}
+                        {% elif dose.medicine.food_instruction == 'with_food' %}{{ t.with_food }}
+                        {% else %}{{ t.any_time }}{% endif %}
+                    </div>
                 </div>
-                <div class="d-flex flex-wrap align-items-center gap-2">
-                    {% if dose.status == 'pending' %}
+                <div class="dose-actions">
+                    {% if dose.status == 'pending' or dose.status == 'unacknowledged' or dose.status == 'missed' %}
                         <form method="POST" action="{% url 'confirm_dose' dose.id %}">
                             {% csrf_token %}
                             <input type="hidden" name="action" value="taken">
-                            <button type="submit" class="btn btn-taken px-4">{{ t.taken }}</button>
+                            <button type="submit" class="btn btn-success">{{ t.taken }}</button>
                         </form>
                         <form method="POST" action="{% url 'confirm_dose' dose.id %}">
                             {% csrf_token %}
                             <input type="hidden" name="action" value="not_taken">
-                            <button type="submit" class="btn btn-not-taken px-4">{{ t.not_taken }}</button>
+                            <button type="submit" class="btn btn-outline-danger">{{ t.not_taken }}</button>
                         </form>
-                        <form method="POST" action="{% url 'snooze_dose' dose.id %}">
+                        {% if dose.status == 'pending' %}
+                            <form method="POST" action="{% url 'snooze_dose' dose.id %}">
+                                {% csrf_token %}
+                                <button type="submit" class="btn btn-outline-secondary">{{ t.snooze }}</button>
+                            </form>
+                        {% endif %}
+                    {% elif dose.status == 'taken' %}
+                        <span class="badge bg-success badge-status">{{ t.status_taken }}</span>
+                        <form method="POST" action="{% url 'undo_dose' dose.id %}">
                             {% csrf_token %}
-                            <button type="submit" class="btn btn-outline-secondary btn-elder-lg">{{ t.snooze }}</button>
+                            <button type="submit" class="btn btn-outline-secondary">{{ t.undo_taken }}</button>
                         </form>
+                    {% elif dose.status == 'not_taken' %}
+                        <span class="badge bg-danger badge-status">{{ t.status_not_taken }}</span>
+                    {% elif dose.status == 'missed' %}
+                        <span class="badge bg-danger badge-status">{{ t.status_missed }}</span>
+                    {% elif dose.status == 'unacknowledged' %}
+                        <span class="badge bg-warning text-dark badge-status">{{ t.status_unacknowledged }}</span>
                     {% else %}
-                        <span class="badge {% if dose.status == 'taken' %}bg-success{% elif dose.status == 'not_taken' %}bg-danger{% else %}bg-warning text-dark{% endif %} badge-status">
-                            {{ dose.get_status_display }}
-                        </span>
+                        <span class="badge bg-secondary badge-status">{{ t.status_pending }}</span>
                     {% endif %}
                 </div>
             </div>

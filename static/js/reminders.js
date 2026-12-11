@@ -27,11 +27,15 @@
         window.speechSynthesis.speak(utterance);
     }
 
-    function showBrowserNotification(medicineName, dosage, scheduledTime) {
+    function showBrowserNotification(medicineName, dosage, scheduledTime, labels) {
         if (!('Notification' in window)) return;
         if (Notification.permission === 'granted') {
-            new Notification('MediCare Elder - Medicine Reminder', {
-                body: `Time (${scheduledTime}) to take ${medicineName} (${dosage}).`,
+            const body = labels.reminderBody
+                .replace('{time}', scheduledTime)
+                .replace('{medicine}', medicineName)
+                .replace('{dosage}', dosage);
+            new Notification(labels.reminderTitle, {
+                body,
                 tag: `dose-${medicineName}-${scheduledTime}`
             });
         }
@@ -42,32 +46,49 @@
         if (!container || !dueList.length) return;
 
         const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
+        const labels = {
+            scheduled: container.dataset.labelScheduled,
+            instructions: container.dataset.labelInstructions,
+            taken: container.dataset.labelTaken,
+            skipped: container.dataset.labelSkipped,
+            snooze: container.dataset.labelSnooze,
+            reminderTitle: container.dataset.labelReminderTitle,
+            reminderBody: container.dataset.labelReminderBody,
+            foodInstructions: {
+                before_food: container.dataset.foodBefore,
+                after_food: container.dataset.foodAfter,
+                with_food: container.dataset.foodWith,
+                any_time: container.dataset.foodAny
+            }
+        };
         container.innerHTML = '';
 
         dueList.forEach(dose => {
             const card = document.createElement('div');
             card.className = 'reminder-banner p-3 mb-3 shadow-sm';
+            const foodInstruction = labels.foodInstructions[dose.food_instruction]
+                || dose.food_instruction.replace('_', ' ');
             card.innerHTML = `
                 <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3">
                     <div>
-                        <span class="badge bg-warning text-dark mb-1">Due Now • ${dose.scheduled_time}</span>
+                        <span class="badge bg-warning text-dark mb-1">${labels.scheduled} • ${dose.scheduled_time}</span>
                         <h5 class="mb-1 fw-bold">${dose.medicine_name} — ${dose.dosage}</h5>
-                        <div class="text-muted small">Instruction: ${dose.food_instruction.replace('_', ' ')}</div>
+                        <div class="text-muted small">${labels.instructions}: ${foodInstruction}</div>
                     </div>
                     <div class="d-flex flex-wrap gap-2">
                         <form method="POST" action="/reminders/confirm/${dose.id}/">
                             <input type="hidden" name="csrf_token" value="${csrfToken}">
                             <input type="hidden" name="action" value="taken">
-                            <button type="submit" class="btn btn-taken px-4">TAKEN</button>
+                            <button type="submit" class="btn btn-taken px-4">${labels.taken}</button>
                         </form>
                         <form method="POST" action="/reminders/confirm/${dose.id}/">
                             <input type="hidden" name="csrf_token" value="${csrfToken}">
                             <input type="hidden" name="action" value="not_taken">
-                            <button type="submit" class="btn btn-not-taken px-4">NOT TAKEN</button>
+                            <button type="submit" class="btn btn-not-taken px-4">${labels.skipped}</button>
                         </form>
                         <form method="POST" action="/reminders/snooze/${dose.id}/">
                             <input type="hidden" name="csrf_token" value="${csrfToken}">
-                            <button type="submit" class="btn btn-outline-secondary btn-elder-lg">Snooze 10m</button>
+                            <button type="submit" class="btn btn-outline-secondary btn-elder-lg">${labels.snooze}</button>
                         </form>
                     </div>
                 </div>
@@ -76,7 +97,7 @@
 
             if (!shownDoseIds.has(dose.id)) {
                 shownDoseIds.add(dose.id);
-                showBrowserNotification(dose.medicine_name, dose.dosage, dose.scheduled_time);
+                showBrowserNotification(dose.medicine_name, dose.dosage, dose.scheduled_time, labels);
                 speakReminder(dose.medicine_name, dose.dosage, lang);
             }
         });

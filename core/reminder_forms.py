@@ -2,7 +2,7 @@ import re
 
 from django import forms
 
-from core.models import MedicineReminder
+from core.models import Medicine, MedicineReminder
 
 
 WEEKDAY_CHOICES = (
@@ -26,6 +26,7 @@ class MedicineReminderForm(forms.ModelForm):
     class Meta:
         model = MedicineReminder
         fields = (
+            'medicine',
             'medicine_name',
             'dosage',
             'reminder_time',
@@ -37,6 +38,7 @@ class MedicineReminderForm(forms.ModelForm):
             'notification_type',
         )
         widgets = {
+            'medicine': forms.Select(attrs={'class': 'form-select'}),
             'medicine_name': forms.TextInput(attrs={'class': 'form-control', 'maxlength': 150}),
             'dosage': forms.TextInput(attrs={'class': 'form-control', 'maxlength': 80}),
             'reminder_time': forms.TimeInput(attrs={'class': 'form-control', 'type': 'time'}),
@@ -47,8 +49,18 @@ class MedicineReminderForm(forms.ModelForm):
             'notification_type': forms.Select(attrs={'class': 'form-select'}),
         }
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, user=None, **kwargs):
         super().__init__(*args, **kwargs)
+        self.fields['medicine'].required = False
+        self.fields['medicine'].label = 'Linked medicine (optional)'
+        self.fields['medicine'].help_text = (
+            'Link this reminder to a medicine so pausing or archiving that medicine stops SMS.'
+        )
+        self.fields['medicine'].queryset = (
+            Medicine.objects.filter(user=user).order_by('medicine_name')
+            if user is not None
+            else Medicine.objects.none()
+        )
         if self.instance and self.instance.pk:
             self.initial['weekdays'] = [str(day) for day in self.instance.weekdays]
         self.fields['medicine_name'].widget.attrs['required'] = True

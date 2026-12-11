@@ -1,33 +1,40 @@
 {% extends "base.html" %}
 {% block title %}{{ t.app_name }} - {{ t.app_tagline }}{% endblock %}
 {% block content %}
-<div class="row align-items-center py-5 g-4">
+<section class="landing-hero row align-items-center g-4 g-xl-5">
     <div class="col-lg-7">
-        <span class="badge bg-info text-dark mb-3 px-3 py-2">Accessible Healthcare Technology</span>
+        <span class="badge text-bg-primary mb-3">{{ t.healthcare_technology }}</span>
         <h1 class="display-5 fw-bold mb-3">{{ t.app_tagline }}</h1>
-        <p class="lead text-muted mb-4">
-            Upload handwritten or printed prescriptions, verify extracted medicine schedules safely,
-            receive timely voice and browser reminders in English or Malayalam, and keep caregivers informed.
-        </p>
+        <p class="lead text-secondary mb-4">{{ t.landing_intro }}</p>
         <div class="d-flex flex-wrap gap-3">
             <a href="{% url 'register' %}" class="btn btn-primary-teal btn-elder-lg">
-                <i class="bi bi-person-plus me-2"></i>{{ t.nav_register }}
+                <i class="bi bi-person-plus me-2" aria-hidden="true"></i>{{ t.nav_register }}
             </a>
-            <a href="{% url 'login' %}" class="btn btn-outline-dark btn-elder-lg">
-                <i class="bi bi-box-arrow-in-right me-2"></i>{{ t.nav_login }}
+            <a href="{% url 'login' %}" class="btn btn-outline-primary btn-elder-lg">
+                <i class="bi bi-box-arrow-in-right me-2" aria-hidden="true"></i>{{ t.nav_login }}
             </a>
         </div>
     </div>
     <div class="col-lg-5">
-        <div class="card-clean p-4">
-            <h5 class="fw-bold mb-3"><i class="bi bi-shield-check text-success me-2"></i>Core Features</h5>
-            <ul class="list-unstyled mb-0 d-grid gap-3">
-                <li><i class="bi bi-camera text-primary me-2"></i><strong>Prescription OCR:</strong> OpenCV + Tesseract extraction with mandatory verification.</li>
-                <li><i class="bi bi-alarm text-warning me-2"></i><strong>Smart Reminders:</strong> English &amp; Malayalam voice alerts + large TAKEN / NOT TAKEN buttons.</li>
-                <li><i class="bi bi-people text-success me-2"></i><strong>Caregiver Linking:</strong> Secure invitation codes with elderly user approval.</li>
-                <li><i class="bi bi-journal-medical text-info me-2"></i><strong>Complete History:</strong> Filterable dose logs stored in SQLite.</li>
-            </ul>
-        </div>
+        <section class="card-clean landing-feature-card">
+            <h2 class="h3 mb-4"><i class="bi bi-shield-check text-success me-2" aria-hidden="true"></i>{{ t.core_features }}</h2>
+            <div class="landing-feature">
+                <span class="landing-feature-icon"><i class="bi bi-prescription2" aria-hidden="true"></i></span>
+                <div><h3 class="h5 mb-1">{{ t.ocr_feature }}</h3><p class="text-secondary mb-0">{{ t.ocr_feature_description }}</p></div>
+            </div>
+            <div class="landing-feature">
+                <span class="landing-feature-icon"><i class="bi bi-alarm" aria-hidden="true"></i></span>
+                <div><h3 class="h5 mb-1">{{ t.reminder_feature }}</h3><p class="text-secondary mb-0">{{ t.reminder_feature_description }}</p></div>
+            </div>
+            <div class="landing-feature">
+                <span class="landing-feature-icon"><i class="bi bi-people" aria-hidden="true"></i></span>
+                <div><h3 class="h5 mb-1">{{ t.caregiver_feature }}</h3><p class="text-secondary mb-0">{{ t.caregiver_feature_description }}</p></div>
+            </div>
+            <div class="landing-feature">
+                <span class="landing-feature-icon"><i class="bi bi-clock-history" aria-hidden="true"></i></span>
+                <div><h3 class="h5 mb-1">{{ t.history_feature }}</h3><p class="text-secondary mb-0">{{ t.history_feature_description }}</p></div>
+            </div>
+        </section>
     </div>
-</div>
+</section>
 {% endblock %}

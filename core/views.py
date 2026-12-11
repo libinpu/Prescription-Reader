@@ -14,12 +14,20 @@ from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.decorators import login_required
 from django.core.paginator import Paginator
 from django.db import transaction
+from django.db.models import Q
 from django.http import FileResponse, Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.views.decorators.http import require_POST
 from PIL import Image, UnidentifiedImageError
 
 from core.forms import LoginForm, RegistrationForm
+from core.dose_actions import (
+    DoseActionError,
+    confirm_dose_action,
+    snooze_dose as snooze_dose_action,
+    undo_taken_dose,
+)
 from core.models import (
     CaregiverLink,
     DoseRecord,
@@ -31,8 +39,8 @@ from core.models import (
     User,
     UserSettings,
 )
-from core.scheduler import ensure_daily_dose_records, notify_caregivers
-from core.time_utils import india_today
+from core.scheduler import ensure_daily_dose_records
+from core.time_utils import india_now_naive, india_today
 
 logger = logging.getLogger(__name__)
 OCR_REVIEW_CONFIDENCE_THRESHOLD = 80.0
@@ -117,12 +125,22 @@ def dashboard(request):
     if request.user.is_caregiver:
         return redirect('caregiver_dashboard')
 
-    today = date.today()
+    today = india_today()
     ensure_daily_dose_records(request.user.id, today)
 
-    active_medicines = Medicine.objects.filter(user=request.user, is_active=True)
+    active_medicines = Medicine.objects.filter(
+        user=request.user,
+        is_active=True,
+        is_archived=False,
+    )
     today_doses = list(
-        DoseRecord.objects.filter(user=request.user, scheduled_date=today)
+        DoseRecord.objects.filter(
+            user=request.user,
+            scheduled_date=today,
+            medicine__is_active=True,
+            medicine__is_archived=False,
+        )
+        .filter(Q(schedule__isnull=True) | Q(schedule__reminder_enabled=True))
         .select_related('medicine')
         .order_by('scheduled_time')
     )
@@ -130,9 +148,9 @@ def dashboard(request):
     total_doses = len(today_doses)
     completed_doses = sum(1 for d in today_doses if d.status == 'taken')
     pending_doses = sum(1 for d in today_doses if d.status == 'pending')
-    missed_doses = sum(1 for d in today_doses if d.status in ('missed', 'unacknowledged', 'not_taken'))
+    missed_doses = sum(1 for d in today_doses if d.status in ('missed', 'unacknowledged'))
 
-    now_hhmm = datetime.now().strftime('%H:%M')
+    now_hhmm = india_now_naive().strftime('%H:%M')
     next_dose = next((d for d in today_doses if d.status == 'pending' and d.scheduled_time >= now_hhmm), None)
     if not next_dose:
         next_dose = next((d for d in today_doses if d.status == 'pending'), None)
@@ -169,7 +187,7 @@ def caregiver_dashboard(request):
     if not request.user.is_caregiver:
         return redirect('dashboard')
 
-    today = date.today()
+    today = india_today()
     approved_links = CaregiverLink.objects.filter(caregiver_user=request.user, status='approved').select_related('elderly_user')
 
     elder_summaries = []
@@ -177,7 +195,13 @@ def caregiver_dashboard(request):
         elder = link.elderly_user
         ensure_daily_dose_records(elder.id, today)
         doses = list(
-            DoseRecord.objects.filter(user=elder, scheduled_date=today)
+            DoseRecord.objects.filter(
+                user=elder,
+                scheduled_date=today,
+                medicine__is_active=True,
+                medicine__is_archived=False,
+            )
+            .filter(Q(schedule__isnull=True) | Q(schedule__reminder_enabled=True))
             .select_related('medicine')
             .order_by('scheduled_time')
         )
@@ -640,14 +664,115 @@ def prescription_image(request, rx_id):
 
 @login_required
 def medicines_index(request):
-    meds = Medicine.objects.filter(user=request.user).prefetch_related('schedules').order_by('-is_active', '-created_at')
-    return render(request, 'medicines/index.html', {'medicines': meds})
+    show_archived = request.GET.get('archived') == '1'
+    meds = (
+        Medicine.objects.filter(user=request.user, is_archived=show_archived)
+        .prefetch_related('schedules')
+        .order_by('-is_active', '-created_at')
+    )
+    return render(request, 'medicines/index.html', {
+        'medicines': meds,
+        'show_archived': show_archived,
+    })
 
 
 @login_required
 def medicines_schedule(request):
-    meds = Medicine.objects.filter(user=request.user, is_active=True).prefetch_related('schedules').order_by('medicine_name')
+    meds = Medicine.objects.filter(
+        user=request.user,
+        is_active=True,
+        is_archived=False,
+    ).prefetch_related('schedules').order_by('medicine_name')
     return render(request, 'medicines/schedule.html', {'medicines': meds})
+
+
+def _sync_medicine_schedules(medicine, schedule_values):
+    desired = []
+    seen_times = set()
+    for label, scheduled_time in schedule_values:
+        if scheduled_time and scheduled_time not in seen_times:
+            desired.append((label, scheduled_time))
+            seen_times.add(scheduled_time)
+
+    existing = list(
+        medicine.schedules.select_for_update().order_by('id')
+    )
+    by_period = {}
+    obsolete = []
+    for schedule in existing:
+        if schedule.period_label in by_period:
+            obsolete.append(schedule)
+        else:
+            by_period[schedule.period_label] = schedule
+    desired_labels = {label for label, _ in desired}
+
+    for label in list(by_period):
+        if label not in desired_labels:
+            obsolete.append(by_period.pop(label))
+
+    for label, _ in desired:
+        if label not in by_period and obsolete:
+            schedule = obsolete.pop(0)
+            schedule.period_label = label
+            schedule.save(update_fields=['period_label'])
+            by_period[label] = schedule
+
+    for schedule in obsolete:
+        if schedule.dose_records.exists():
+            schedule.reminder_enabled = False
+            schedule.save(update_fields=['reminder_enabled'])
+        else:
+            schedule.delete()
+
+    changing = [
+        by_period[label]
+        for label, scheduled_time in desired
+        if label in by_period and by_period[label].scheduled_time != scheduled_time
+    ]
+    current_times = set(
+        medicine.schedules.values_list('scheduled_time', flat=True)
+    )
+    desired_times = {scheduled_time for _, scheduled_time in desired}
+    disabled_conflicts = list(
+        medicine.schedules.filter(
+            reminder_enabled=False,
+            scheduled_time__in=desired_times,
+        )
+    )
+    to_move = list(dict.fromkeys(changing + disabled_conflicts))
+    reserved_times = current_times | desired_times
+    temporary_times = []
+    if to_move:
+        for hour in range(24):
+            for minute in range(60):
+                candidate = f'{hour:02d}:{minute:02d}'
+                if candidate not in reserved_times:
+                    temporary_times.append(candidate)
+                    reserved_times.add(candidate)
+                    if len(temporary_times) == len(to_move):
+                        break
+            if len(temporary_times) == len(to_move):
+                break
+    if len(temporary_times) != len(to_move):
+        raise ValueError('Could not safely update the medicine schedule.')
+
+    for schedule, temporary_time in zip(to_move, temporary_times):
+        schedule.scheduled_time = temporary_time
+        schedule.save(update_fields=['scheduled_time'])
+
+    for label, scheduled_time in desired:
+        schedule = by_period.get(label)
+        if schedule is None:
+            MedicineSchedule.objects.create(
+                medicine=medicine,
+                period_label=label,
+                scheduled_time=scheduled_time,
+                reminder_enabled=True,
+            )
+        else:
+            schedule.scheduled_time = scheduled_time
+            schedule.reminder_enabled = True
+            schedule.save(update_fields=['scheduled_time', 'reminder_enabled'])
 
 
 @login_required
@@ -683,25 +808,27 @@ def medicines_add(request):
             return render(request, 'medicines/add.html', {'prescriptions': prescriptions, 'today': date.today().isoformat()})
 
         rx = Prescription.objects.filter(id=int(rx_id_str), user=request.user).first() if rx_id_str.isdigit() else None
-        med = Medicine.objects.create(
-            user=request.user,
-            prescription=rx,
-            medicine_name=name,
-            dosage=dosage,
-            frequency=frequency,
-            food_instruction=food_instruction,
-            start_date=start_dt,
-            end_date=end_dt,
-            additional_instructions=notes,
-            is_active=True,
-        )
-        seen_times = set()
-        for label, t_val in (('morning', morning_time), ('afternoon', afternoon_time), ('night', night_time)):
-            if t_val and t_val not in seen_times:
-                seen_times.add(t_val)
-                MedicineSchedule.objects.create(
-                    medicine=med, period_label=label, scheduled_time=t_val, reminder_enabled=True
-                )
+        with transaction.atomic():
+            med = Medicine.objects.create(
+                user=request.user,
+                prescription=rx,
+                medicine_name=name,
+                dosage=dosage,
+                frequency=frequency,
+                food_instruction=food_instruction,
+                start_date=start_dt,
+                end_date=end_dt,
+                additional_instructions=notes,
+                is_active=True,
+            )
+            _sync_medicine_schedules(
+                med,
+                (
+                    ('morning', morning_time),
+                    ('afternoon', afternoon_time),
+                    ('night', night_time),
+                ),
+            )
         messages.success(request, f'{name} added to your medicine list.')
         return redirect('medicines_index')
 
@@ -729,40 +856,61 @@ def medicines_edit(request, med_id):
 
         start_dt = _parse_date(start_str, default=med.start_date)
         end_dt = _parse_date(end_str) if end_str else None
+        if start_dt is None or (end_str and end_dt is None):
+            messages.error(request, 'Invalid date format.')
+            return redirect('medicines_edit', med_id=med.id)
         if end_dt and end_dt < start_dt:
             messages.error(request, 'End date cannot be earlier than start date.')
             return redirect('medicines_edit', med_id=med.id)
 
-        med.medicine_name = name
-        med.dosage = dosage
-        med.frequency = frequency
-        med.food_instruction = food_instruction
-        med.start_date = start_dt
-        med.end_date = end_dt
-        med.additional_instructions = notes
-        med.save()
+        if not any([morning_time, afternoon_time, night_time]):
+            messages.error(request, 'Please specify at least one scheduled time.')
+            return redirect('medicines_edit', med_id=med.id)
 
-        med.schedules.all().delete()
-        seen_times = set()
-        for label, t_val in (('morning', morning_time), ('afternoon', afternoon_time), ('night', night_time)):
-            if t_val and t_val not in seen_times:
-                seen_times.add(t_val)
-                MedicineSchedule.objects.create(
-                    medicine=med, period_label=label, scheduled_time=t_val, reminder_enabled=True
+        with transaction.atomic():
+            med = Medicine.objects.select_for_update().get(id=med_id, user=request.user)
+            if med.is_active and not med.is_archived:
+                ensure_daily_dose_records(med.user_id, india_today())
+            med.medicine_name = name
+            med.dosage = dosage
+            med.frequency = frequency
+            med.food_instruction = food_instruction
+            med.start_date = start_dt
+            med.end_date = end_dt
+            med.additional_instructions = notes
+            med.save()
+            _sync_medicine_schedules(
+                med,
+                (
+                    ('morning', morning_time),
+                    ('afternoon', afternoon_time),
+                    ('night', night_time),
                 )
+            )
         messages.success(request, f'{name} updated successfully.')
         return redirect('medicines_index')
 
-    schedule_map = {s.period_label: s.scheduled_time for s in med.schedules.all()}
+    schedule_map = {
+        s.period_label: s.scheduled_time
+        for s in med.schedules.filter(reminder_enabled=True)
+    }
     return render(request, 'medicines/edit.html', {'med': med, 'schedule_map': schedule_map})
 
 
 @login_required
 @require_POST
 def medicines_toggle(request, med_id):
-    med = get_object_or_404(Medicine, id=med_id, user=request.user)
-    med.is_active = not med.is_active
-    med.save(update_fields=['is_active'])
+    with transaction.atomic():
+        med = get_object_or_404(
+            Medicine.objects.select_for_update(),
+            id=med_id,
+            user=request.user,
+        )
+        if med.is_archived:
+            messages.error(request, 'Restore this medicine before changing its active status.')
+            return redirect('medicines_index')
+        med.is_active = not med.is_active
+        med.save(update_fields=['is_active'])
     state = 'activated' if med.is_active else 'deactivated'
     messages.info(request, f'{med.medicine_name} {state}.')
     return redirect('medicines_index')
@@ -771,25 +919,56 @@ def medicines_toggle(request, med_id):
 @login_required
 @require_POST
 def medicines_delete(request, med_id):
-    med = get_object_or_404(Medicine, id=med_id, user=request.user)
-    med.delete()
-    messages.info(request, 'Medicine deleted.')
+    with transaction.atomic():
+        med = get_object_or_404(
+            Medicine.objects.select_for_update(),
+            id=med_id,
+            user=request.user,
+        )
+        med.is_archived = True
+        med.save(update_fields=['is_archived'])
+    messages.info(request, 'Medicine archived. Its dose history has been retained.')
+    return redirect(f'{reverse("medicines_index")}?archived=1')
+
+
+@login_required
+@require_POST
+def medicines_restore(request, med_id):
+    with transaction.atomic():
+        med = get_object_or_404(
+            Medicine.objects.select_for_update(),
+            id=med_id,
+            user=request.user,
+        )
+        med.is_archived = False
+        med.save(update_fields=['is_archived'])
+    messages.success(request, 'Medicine restored.')
     return redirect('medicines_index')
 
 
 @login_required
 def reminders_index(request):
-    today = date.today()
+    today = india_today()
     ensure_daily_dose_records(request.user.id, today)
-    doses = DoseRecord.objects.filter(user=request.user, scheduled_date=today).select_related('medicine').order_by('scheduled_time')
+    doses = (
+        DoseRecord.objects.filter(
+            user=request.user,
+            scheduled_date=today,
+            medicine__is_active=True,
+            medicine__is_archived=False,
+        )
+        .filter(Q(schedule__isnull=True) | Q(schedule__reminder_enabled=True))
+        .select_related('medicine')
+        .order_by('scheduled_time')
+    )
     return render(request, 'reminders/index.html', {'doses': doses, 'today': today})
 
 
 @login_required
 def reminders_due_api(request):
-    today = date.today()
+    today = india_today()
     ensure_daily_dose_records(request.user.id, today)
-    now_local = datetime.now()
+    now_local = india_now_naive()
     now_hhmm = now_local.strftime('%H:%M')
 
     pending = (
@@ -798,7 +977,10 @@ def reminders_due_api(request):
             scheduled_date=today,
             status='pending',
             scheduled_time__lte=now_hhmm,
+            medicine__is_active=True,
+            medicine__is_archived=False,
         )
+        .filter(Q(schedule__isnull=True) | Q(schedule__reminder_enabled=True))
         .select_related('medicine')
         .order_by('scheduled_time')
     )
@@ -819,55 +1001,57 @@ def reminders_due_api(request):
 @login_required
 @require_POST
 def confirm_dose(request, dose_id):
-    dose = get_object_or_404(DoseRecord, id=dose_id, user=request.user)
-    if dose.status in ('taken', 'not_taken'):
-        messages.info(request, 'This dose has already been confirmed.')
-        return redirect(request.META.get('HTTP_REFERER') or 'dashboard')
-
     action = request.POST.get('action', '').strip().lower()
-    if action not in ('taken', 'not_taken'):
-        messages.error(request, 'Invalid confirmation action.')
+    try:
+        dose, changed = confirm_dose_action(request.user.id, dose_id, action)
+    except DoseRecord.DoesNotExist:
+        raise Http404
+    except DoseActionError as exc:
+        messages.error(request, str(exc))
         return redirect(request.META.get('HTTP_REFERER') or 'dashboard')
 
-    dose.status = action
-    dose.response_time = datetime.now()
-    dose.save(update_fields=['status', 'response_time'])
-
-    user_settings = UserSettings.objects.filter(user=request.user).first()
-    if action == 'taken':
-        if user_settings and user_settings.notify_caregiver_on_taken:
-            notify_caregivers(
-                elder_id=request.user.id,
-                medicine_id=dose.medicine_id,
-                dose_record_id=dose.id,
-                notification_type='dose_taken',
-                message=f'{request.user.name} took {dose.medicine.medicine_name} ({dose.medicine.dosage}) scheduled at {dose.scheduled_time}.',
-            )
+    if not changed:
+        messages.info(request, 'This dose has already been confirmed.')
+    elif action == 'taken':
         messages.success(request, f'Marked {dose.medicine.medicine_name} as TAKEN.')
     else:
-        if not user_settings or user_settings.notify_caregiver_on_not_taken:
-            notify_caregivers(
-                elder_id=request.user.id,
-                medicine_id=dose.medicine_id,
-                dose_record_id=dose.id,
-                notification_type='dose_not_taken',
-                message=f'{request.user.name} marked {dose.medicine.medicine_name} ({dose.medicine.dosage}) at {dose.scheduled_time} as NOT TAKEN.',
-            )
-        messages.warning(request, f'Marked {dose.medicine.medicine_name} as NOT TAKEN.')
+        messages.warning(request, f'Marked {dose.medicine.medicine_name} as SKIPPED.')
 
     return redirect(request.META.get('HTTP_REFERER') or 'dashboard')
 
 
 @login_required
 @require_POST
+def undo_dose(request, dose_id):
+    dose, changed = undo_taken_dose(request.user.id, dose_id)
+    if dose is None:
+        get_object_or_404(DoseRecord, id=dose_id, user=request.user)
+        messages.info(request, 'Only a Taken dose can be undone.')
+    elif changed:
+        messages.success(
+            request,
+            'Taken status undone. The dose is pending again; stock was not changed.',
+        )
+    else:
+        messages.info(request, 'This dose is not currently marked Taken.')
+    return redirect(request.META.get('HTTP_REFERER') or 'dashboard')
+
+
+@login_required
+@require_POST
 def snooze_dose(request, dose_id):
-    dose = get_object_or_404(DoseRecord, id=dose_id, user=request.user)
-    if dose.status != 'pending':
-        messages.info(request, 'Only pending doses can be snoozed.')
+    try:
+        dose = snooze_dose_action(request.user.id, dose_id)
+    except DoseRecord.DoesNotExist:
+        raise Http404
+    except DoseActionError as exc:
+        messages.info(request, str(exc))
         return redirect(request.META.get('HTTP_REFERER') or 'reminders_index')
-    dose.snoozed_until = datetime.now() + timedelta(minutes=10)
-    dose.save(update_fields=['snoozed_until'])
-    messages.info(request, f'Snoozed {dose.medicine.medicine_name} for 10 minutes.')
+    messages.info(
+        request,
+        f'Snoozed {dose.medicine.medicine_name} for 10 minutes. '
+        'The in-app reminder will reappear after snooze; no follow-up SMS is sent.',
+    )
     return redirect(request.META.get('HTTP_REFERER') or 'reminders_index')
 
 

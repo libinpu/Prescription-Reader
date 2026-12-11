@@ -5,6 +5,7 @@
     <div>
         <h2 class="fw-bold mb-1"><i class="bi bi-chat-dots me-2"></i>Automatic Medicine Reminders</h2>
         <p class="text-muted mb-0">SMS and WhatsApp reminders use Asia/Kolkata time. Delivery timing depends on the configured scheduler.</p>
+        <p class="small text-muted mb-0">Link an SMS reminder to a medicine to have archive/pause stop it. Existing standalone reminders are not matched automatically.</p>
     </div>
     <div class="d-flex gap-2">
         <a class="btn btn-outline-primary" href="{% url 'notification_preferences' %}"><i class="bi bi-phone me-1"></i>Phone &amp; consent</a>
@@ -96,23 +97,36 @@
                 <tbody>
                 {% for row in reminder_rows %}
                     <tr>
-                        <td><strong>{{ row.reminder.medicine_name }}</strong><br><span class="small text-muted">{{ row.reminder.dosage }}</span></td>
+                        <td>
+                            <strong>{{ row.reminder.medicine_name }}</strong><br>
+                            <span class="small text-muted">{{ row.reminder.dosage }}</span><br>
+                            <span class="small text-muted">
+                                {% if row.linked_medicine_name %}Linked to {{ row.linked_medicine_name }}
+                                {% elif row.linked_medicine_invalid %}Linked medicine unavailable
+                                {% else %}Standalone reminder{% endif %}
+                            </span>
+                        </td>
                         <td>{{ row.reminder.reminder_time|time:"g:i A" }} · {{ row.reminder.get_frequency_display }}{% if row.reminder.frequency == 'weekdays' %}<br><span class="small text-muted">{{ row.reminder.weekdays_display }}</span>{% endif %}<br><span class="small text-muted">{{ row.reminder.start_date }}{% if row.reminder.end_date %} – {{ row.reminder.end_date }}{% endif %}</span></td>
                         <td>{% if row.next_occurrence %}{{ row.next_occurrence|date:"D, M j" }} · {{ row.next_occurrence|time:"g:i A" }}{% else %}—{% endif %}</td>
                         <td>{% if row.last_sms_at %}{{ row.last_sms_at|date:"M j, Y" }} · {{ row.last_sms_at|time:"g:i A" }}<br><span class="small text-muted">{{ row.last_sms_status }}</span>{% else %}—{% endif %}</td>
                         <td>{{ row.reminder.get_notification_type_display }}</td>
                         <td>
-                            {% if row.reminder.is_paused %}<span class="badge text-bg-secondary">Paused</span>
+                            {% if row.linked_medicine_invalid %}<span class="badge text-bg-dark">Unavailable linked medicine</span>
+                            {% elif row.linked_medicine_archived %}<span class="badge text-bg-dark">Linked medicine archived</span>
+                            {% elif row.linked_medicine_inactive %}<span class="badge text-bg-secondary">Linked medicine paused</span>
+                            {% elif row.reminder.is_paused %}<span class="badge text-bg-secondary">Paused</span>
                             {% elif row.reminder.end_date and row.reminder.end_date < today %}<span class="badge text-bg-dark">Expired</span>
                             {% else %}<span class="badge text-bg-success">Active</span>{% endif %}
                         </td>
                         <td>
                             <div class="d-flex flex-wrap gap-1">
                                 <a class="btn btn-sm btn-outline-primary" href="{% url 'medicine_reminder_edit' row.reminder.id %}">Edit</a>
-                                {% if row.reminder.is_paused %}
-                                    <form method="post" action="{% url 'medicine_reminder_state' row.reminder.id 'resume' %}">{% csrf_token %}<button class="btn btn-sm btn-outline-success" type="submit">Resume</button></form>
-                                {% else %}
-                                    <form method="post" action="{% url 'medicine_reminder_state' row.reminder.id 'pause' %}">{% csrf_token %}<button class="btn btn-sm btn-outline-warning" type="submit">Pause</button></form>
+                                {% if not row.linked_medicine_archived and not row.linked_medicine_inactive and not row.linked_medicine_invalid %}
+                                    {% if row.reminder.is_paused %}
+                                        <form method="post" action="{% url 'medicine_reminder_state' row.reminder.id 'resume' %}">{% csrf_token %}<button class="btn btn-sm btn-outline-success" type="submit">Resume</button></form>
+                                    {% else %}
+                                        <form method="post" action="{% url 'medicine_reminder_state' row.reminder.id 'pause' %}">{% csrf_token %}<button class="btn btn-sm btn-outline-warning" type="submit">Pause</button></form>
+                                    {% endif %}
                                 {% endif %}
                                 <form method="post" action="{% url 'medicine_reminder_delete' row.reminder.id %}" onsubmit="return confirm('Delete this reminder? Its notification history will be retained.');">{% csrf_token %}<button class="btn btn-sm btn-outline-danger" type="submit">Delete</button></form>
                             </div>

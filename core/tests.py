@@ -1,17 +1,21 @@
 import io
 import re
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from io import StringIO
+from threading import Barrier
+from unittest import skipUnless
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.conf import settings
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
-from django.db import IntegrityError, transaction
-from django.test import Client, TestCase, override_settings
+from django.db import IntegrityError, connection, transaction
+from django.db import close_old_connections
+from django.test import Client, TestCase, TransactionTestCase, override_settings
 from django.urls import reverse
 from PIL import Image, ImageDraw, ImageFont
 
@@ -20,6 +24,7 @@ from core.models import (
     DoseRecord,
     InventoryAlert,
     InventoryBatch,
+    InventoryTransaction,
     Medicine,
     MedicineReminder,
     MedicineSchedule,
@@ -40,8 +45,9 @@ from core.reminder_services import (
     update_notification_preferences,
     verify_phone_number,
 )
-from core.scheduler import ensure_daily_dose_records
-from core.time_utils import india_now
+from core.dose_actions import confirm_dose_action
+from core.scheduler import ensure_daily_dose_records, process_due_reminders as process_missed_doses
+from core.time_utils import india_now, india_now_naive, india_today
 from core.twilio_service import (
     TwilioDeliveryError,
     TwilioMessageResult,
@@ -55,7 +61,7 @@ from core.twilio_service import (
 class MediCareDjangoTests(TestCase):
     def test_public_pages_render_page_content(self):
         public_page_text = {
-            'landing': 'Accessible Healthcare Technology',
+            'landing': 'എല്ലാവർക്കും പ്രാപ്യമായ ആരോഗ്യ സാങ്കേതികവിദ്യ',
             'login': 'name="email"',
             'register': 'name="name"',
             'features': 'Features',
@@ -65,6 +71,8 @@ class MediCareDjangoTests(TestCase):
                 response = self.client.get(reverse(url_name))
                 self.assertEqual(response.status_code, 200)
                 self.assertContains(response, expected_text)
+                if url_name == 'landing':
+                    self.assertNotContains(response, 'Accessible Healthcare Technology')
 
     def _register(self, name, email, phone, password, role='elderly', language='en'):
         return self.client.post(reverse('register'), {
@@ -442,6 +450,398 @@ class MediCareDjangoTests(TestCase):
         resp = self.client.post(reverse('sos_trigger'), follow=True)
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, 'SOS')
+
+
+class MedicineArchiveAndDoseActionTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            email='phase3-a@example.com',
+            name='Phase 3 User',
+            phone='9876543022',
+            password='secret123',
+        )
+        self.client.force_login(self.user)
+        self.today = india_today()
+        self.now = india_now().replace(second=0, microsecond=0)
+        self.medicine = Medicine.objects.create(
+            user=self.user,
+            medicine_name='Test medicine',
+            dosage='1 tablet',
+            frequency='Daily',
+            start_date=self.today,
+        )
+        self.schedule = MedicineSchedule.objects.create(
+            medicine=self.medicine,
+            period_label='morning',
+            scheduled_time='08:00',
+        )
+        ensure_daily_dose_records(self.user.id, self.today)
+        self.dose = DoseRecord.objects.get(user=self.user, scheduled_date=self.today)
+
+    def test_archive_and_restore_preserve_medicine_and_dose_history(self):
+        confirm_dose_action(self.user.id, self.dose.id, 'taken')
+
+        response = self.client.post(
+            reverse('medicines_delete', args=[self.medicine.id]),
+            follow=True,
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Archived medicines')
+        self.medicine.refresh_from_db()
+        self.dose.refresh_from_db()
+        self.assertTrue(self.medicine.is_archived)
+        self.assertEqual(self.dose.status, 'taken')
+        self.assertTrue(Medicine.objects.filter(pk=self.medicine.pk).exists())
+        self.assertEqual(DoseRecord.objects.filter(pk=self.dose.pk).count(), 1)
+
+        self.client.post(reverse('medicines_restore', args=[self.medicine.id]))
+        self.medicine.refresh_from_db()
+        self.assertFalse(self.medicine.is_archived)
+        ensure_daily_dose_records(self.user.id, self.today)
+        self.assertEqual(
+            DoseRecord.objects.filter(
+                user=self.user,
+                medicine=self.medicine,
+                scheduled_date=self.today,
+            ).count(),
+            1,
+        )
+
+    def test_archived_medicine_is_not_processed_or_created_again(self):
+        self.medicine.is_archived = True
+        self.medicine.save(update_fields=['is_archived'])
+        later = self.now.replace(hour=23, minute=0)
+
+        with patch('core.scheduler.india_now_naive', return_value=later):
+            process_missed_doses()
+            ensure_daily_dose_records(self.user.id, self.today)
+
+        self.dose.refresh_from_db()
+        self.assertEqual(self.dose.status, 'pending')
+        self.assertEqual(
+            DoseRecord.objects.filter(
+                user=self.user,
+                medicine=self.medicine,
+                scheduled_date=self.today,
+            ).count(),
+            1,
+        )
+        self.assertIsNone(self.dose.reminder_sent_at)
+
+    def test_edit_preserves_schedule_identity_and_taken_dose_for_today(self):
+        schedule_id = self.schedule.id
+        confirm_dose_action(self.user.id, self.dose.id, 'taken')
+
+        response = self.client.post(
+            reverse('medicines_edit', args=[self.medicine.id]),
+            {
+                'medicine_name': 'Test medicine updated',
+                'dosage': '1 tablet',
+                'frequency': 'Daily',
+                'food_instruction': 'after_food',
+                'start_date': self.today.isoformat(),
+                'end_date': '',
+                'additional_instructions': '',
+                'morning_time': '09:15',
+                'afternoon_time': '',
+                'night_time': '',
+            },
+        )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(
+            MedicineSchedule.objects.get(medicine=self.medicine, period_label='morning').id,
+            schedule_id,
+        )
+        ensure_daily_dose_records(self.user.id, self.today)
+        self.dose.refresh_from_db()
+        self.assertEqual(self.dose.status, 'taken')
+        self.assertEqual(
+            DoseRecord.objects.filter(
+                user=self.user,
+                medicine=self.medicine,
+                scheduled_date=self.today,
+            ).count(),
+            1,
+        )
+
+    def test_edit_moving_taken_slot_to_another_period_does_not_create_second_dose(self):
+        schedule_id = self.schedule.id
+        confirm_dose_action(self.user.id, self.dose.id, 'taken')
+
+        self.client.post(
+            reverse('medicines_edit', args=[self.medicine.id]),
+            {
+                'medicine_name': self.medicine.medicine_name,
+                'dosage': self.medicine.dosage,
+                'frequency': self.medicine.frequency,
+                'food_instruction': self.medicine.food_instruction,
+                'start_date': self.today.isoformat(),
+                'end_date': '',
+                'additional_instructions': '',
+                'morning_time': '',
+                'afternoon_time': '13:00',
+                'night_time': '',
+            },
+        )
+        ensure_daily_dose_records(self.user.id, self.today)
+
+        self.assertEqual(
+            MedicineSchedule.objects.get(medicine=self.medicine).id,
+            schedule_id,
+        )
+        self.assertEqual(
+            MedicineSchedule.objects.get(medicine=self.medicine).period_label,
+            'afternoon',
+        )
+        self.assertEqual(
+            DoseRecord.objects.filter(
+                user=self.user,
+                medicine=self.medicine,
+                scheduled_date=self.today,
+            ).count(),
+            1,
+        )
+        self.dose.refresh_from_db()
+        self.assertEqual(self.dose.status, 'taken')
+
+    def test_undo_taken_only_restores_status_and_is_idempotent(self):
+        caregiver = User.objects.create_user(
+            email='phase3-caregiver@example.com',
+            name='Caregiver',
+            phone='9876543025',
+            password='secret123',
+            role='caregiver',
+        )
+        CaregiverLink.objects.create(
+            elderly_user=self.user,
+            caregiver_user=caregiver,
+            invitation_code='PHASE3UNDO',
+            status='approved',
+        )
+        preferences = UserSettings.objects.get(user=self.user)
+        preferences.notify_caregiver_on_taken = True
+        preferences.save(update_fields=['notify_caregiver_on_taken'])
+
+        confirm_dose_action(self.user.id, self.dose.id, 'taken')
+        notification_filter = {
+            'recipient': caregiver,
+            'dose_record': self.dose,
+            'notification_type': 'dose_taken',
+        }
+        self.assertEqual(Notification.objects.filter(**notification_filter).count(), 1)
+
+        first = self.client.post(reverse('undo_dose', args=[self.dose.id]))
+        second = self.client.post(reverse('undo_dose', args=[self.dose.id]))
+
+        self.assertEqual(first.status_code, 302)
+        self.assertEqual(second.status_code, 302)
+        self.dose.refresh_from_db()
+        self.assertEqual(self.dose.status, 'pending')
+        self.assertIsNone(self.dose.response_time)
+        self.assertEqual(InventoryTransaction.objects.count(), 0)
+
+        self.client.post(
+            reverse('confirm_dose', args=[self.dose.id]),
+            {'action': 'taken'},
+        )
+        self.dose.refresh_from_db()
+        self.assertEqual(self.dose.status, 'taken')
+        self.assertEqual(Notification.objects.filter(**notification_filter).count(), 1)
+
+    def test_skipped_dose_is_terminal_and_uses_skipped_label(self):
+        response = self.client.post(
+            reverse('confirm_dose', args=[self.dose.id]),
+            {'action': 'not_taken'},
+        )
+
+        self.assertEqual(response.status_code, 302)
+        self.dose.refresh_from_db()
+        self.assertEqual(self.dose.status, 'not_taken')
+        self.assertEqual(self.dose.get_status_display(), 'Skipped')
+        self.client.post(
+            reverse('confirm_dose', args=[self.dose.id]),
+            {'action': 'taken'},
+        )
+        self.dose.refresh_from_db()
+        self.assertEqual(self.dose.status, 'not_taken')
+
+    def test_snooze_keeps_dose_pending_and_archived_medicine_cannot_be_snoozed(self):
+        response = self.client.post(reverse('snooze_dose', args=[self.dose.id]))
+        self.assertEqual(response.status_code, 302)
+        self.dose.refresh_from_db()
+        self.assertEqual(self.dose.status, 'pending')
+        self.assertIsNotNone(self.dose.snoozed_until)
+
+        self.medicine.is_archived = True
+        self.medicine.save(update_fields=['is_archived'])
+        self.dose.snoozed_until = None
+        self.dose.save(update_fields=['snoozed_until'])
+        self.client.post(reverse('snooze_dose', args=[self.dose.id]))
+        self.dose.refresh_from_db()
+        self.assertIsNone(self.dose.snoozed_until)
+
+    def test_snoozed_dose_reappears_in_app_after_ten_minutes_without_sms(self):
+        self.dose.snoozed_until = self.now.replace(tzinfo=None) + timedelta(minutes=10)
+        self.dose.save(update_fields=['snoozed_until'])
+
+        with patch('core.views.india_now_naive', return_value=self.now.replace(tzinfo=None)):
+            before_expiry = self.client.get(reverse('reminders_due_api')).json()
+        with patch(
+            'core.views.india_now_naive',
+            return_value=self.now.replace(tzinfo=None) + timedelta(minutes=11),
+        ):
+            after_expiry = self.client.get(reverse('reminders_due_api')).json()
+
+        self.assertEqual(before_expiry['due'], [])
+        self.assertEqual([dose['id'] for dose in after_expiry['due']], [self.dose.id])
+        self.assertContains(self.client.get(reverse('reminders_index')), 'no follow-up SMS is sent')
+
+    def test_missed_dose_command_honors_snooze_and_marks_once_after_expiry(self):
+        self.dose.snoozed_until = self.now.replace(tzinfo=None) + timedelta(minutes=5)
+        self.dose.save(update_fields=['snoozed_until'])
+
+        with patch('core.scheduler.india_now_naive', return_value=self.now.replace(tzinfo=None)):
+            process_missed_doses()
+        self.dose.refresh_from_db()
+        self.assertEqual(self.dose.status, 'pending')
+
+        after_snooze = self.now.replace(tzinfo=None) + timedelta(minutes=6)
+        with patch('core.scheduler.india_now_naive', return_value=after_snooze):
+            process_missed_doses()
+            process_missed_doses()
+        self.dose.refresh_from_db()
+        self.assertEqual(self.dose.status, 'unacknowledged')
+
+    @override_settings(TWILIO_TEST_MODE=False)
+    def test_snooze_does_not_send_an_extra_sms_after_expiry(self):
+        NotificationPreferences.objects.create(
+            user=self.user,
+            phone_number='+919876543210',
+            phone_verified_at=self.now.replace(tzinfo=None),
+            sms_enabled=True,
+            sms_consent_at=self.now.replace(tzinfo=None),
+        )
+        MedicineReminder.objects.create(
+            user=self.user,
+            medicine=self.medicine,
+            medicine_name=self.medicine.medicine_name,
+            dosage=self.medicine.dosage,
+            reminder_time=self.now.time(),
+            start_date=self.today,
+            frequency='daily',
+            weekdays=[],
+            instructions='after_food',
+            notification_type='sms',
+        )
+        sent = TwilioMessageResult(sid='SM' + 'y' * 32, status='queued')
+
+        with patch('core.reminder_services.send_message', return_value=sent) as send_mock:
+            first = process_due_reminders(now=self.now)
+            self.dose.snoozed_until = self.now.replace(tzinfo=None) + timedelta(minutes=10)
+            self.dose.save(update_fields=['snoozed_until'])
+            after_snooze = process_due_reminders(now=self.now + timedelta(minutes=11))
+
+        self.assertEqual(first['sent'], 1)
+        self.assertEqual(after_snooze['due'], 0)
+        self.assertEqual(send_mock.call_count, 1)
+
+    def test_another_user_cannot_archive_or_restore_medicine(self):
+        other_user = User.objects.create_user(
+            email='phase3-a-other@example.com',
+            name='Other User',
+            phone='9876543023',
+            password='secret123',
+        )
+        self.client.force_login(other_user)
+
+        self.assertEqual(
+            self.client.post(reverse('medicines_delete', args=[self.medicine.id])).status_code,
+            404,
+        )
+        self.assertEqual(
+            self.client.post(reverse('medicines_restore', args=[self.medicine.id])).status_code,
+            404,
+        )
+
+        self.medicine.refresh_from_db()
+        self.assertFalse(self.medicine.is_archived)
+
+    def test_another_user_cannot_confirm_or_undo_a_dose(self):
+        other_user = User.objects.create_user(
+            email='phase3-dose-other@example.com',
+            name='Other Dose User',
+            phone='9876543026',
+            password='secret123',
+        )
+        self.client.force_login(other_user)
+
+        self.assertEqual(
+            self.client.post(
+                reverse('confirm_dose', args=[self.dose.id]),
+                {'action': 'taken'},
+            ).status_code,
+            404,
+        )
+        self.assertEqual(
+            self.client.post(reverse('undo_dose', args=[self.dose.id])).status_code,
+            404,
+        )
+        self.dose.refresh_from_db()
+        self.assertEqual(self.dose.status, 'pending')
+
+
+@skipUnless(connection.vendor == 'postgresql', 'Requires PostgreSQL row-level locking.')
+class PostgreSQLDoseActionConcurrencyTests(TransactionTestCase):
+    reset_sequences = True
+
+    def setUp(self):
+        self.user = User.objects.create_user(
+            email='phase3-concurrency@example.com',
+            name='Concurrency User',
+            phone='9876543024',
+            password='secret123',
+        )
+        medicine = Medicine.objects.create(
+            user=self.user,
+            medicine_name='Concurrency medicine',
+            dosage='1 tablet',
+            frequency='Daily',
+            start_date=india_today(),
+        )
+        MedicineSchedule.objects.create(
+            medicine=medicine,
+            period_label='morning',
+            scheduled_time='08:00',
+        )
+        ensure_daily_dose_records(self.user.id, india_today())
+        self.dose_id = DoseRecord.objects.get(user=self.user).id
+
+    def test_concurrent_taken_posts_transition_and_notify_once(self):
+        barrier = Barrier(2)
+
+        def mark_taken():
+            close_old_connections()
+            try:
+                barrier.wait(timeout=10)
+                _, changed = confirm_dose_action(
+                    self.user.id,
+                    self.dose_id,
+                    'taken',
+                )
+                return changed
+            finally:
+                close_old_connections()
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            results = list(executor.map(lambda _: mark_taken(), range(2)))
+
+        self.assertEqual(sum(results), 1)
+        self.assertEqual(
+            DoseRecord.objects.get(pk=self.dose_id).status,
+            'taken',
+        )
 
 
 class MedicineInventoryTests(TestCase):
@@ -967,6 +1367,57 @@ class TwilioMedicineReminderTests(TestCase):
         reminder = MedicineReminder.objects.get(user=self.user)
         self.assertEqual(reminder.weekdays, [0, 2, 4])
         self.assertEqual(reminder.notification_type, 'whatsapp')
+
+    @override_settings(TWILIO_TEST_MODE=False)
+    def test_linked_archived_medicine_stops_sms_and_restore_resumes_once(self):
+        medicine = Medicine.objects.create(
+            user=self.user,
+            medicine_name='Linked medicine',
+            dosage='1 tablet',
+            frequency='Daily',
+            start_date=self.now.date(),
+        )
+        reminder = self._create_reminder(medicine=medicine)
+        self._enable_channel('sms')
+        sent = TwilioMessageResult(sid='SM' + 'z' * 32, status='queued')
+
+        medicine.is_archived = True
+        medicine.save(update_fields=['is_archived'])
+        with patch('core.reminder_services.send_message', return_value=sent) as send_mock:
+            archived = process_due_reminders(now=self.now)
+            medicine.is_archived = False
+            medicine.save(update_fields=['is_archived'])
+            restored = process_due_reminders(now=self.now)
+            repeated = process_due_reminders(now=self.now)
+
+        self.assertEqual(archived['due'], 0)
+        self.assertEqual(restored['sent'], 1)
+        self.assertEqual(repeated['duplicate'], 1)
+        self.assertEqual(send_mock.call_count, 1)
+        self.assertEqual(ReminderNotificationLog.objects.filter(reminder=reminder).count(), 1)
+
+    def test_reminder_form_rejects_another_users_medicine(self):
+        other_medicine = Medicine.objects.create(
+            user=self.other_user,
+            medicine_name='Private medicine',
+            dosage='1 tablet',
+            frequency='Daily',
+        )
+        response = self.client.post(reverse('medicine_reminder_add'), {
+            'medicine': str(other_medicine.id),
+            'medicine_name': 'Private medicine',
+            'dosage': '1 tablet',
+            'reminder_time': '09:15',
+            'start_date': self.now.date().isoformat(),
+            'end_date': '',
+            'frequency': 'daily',
+            'instructions': 'after_food',
+            'notification_type': 'sms',
+        })
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Select a valid choice')
+        self.assertFalse(MedicineReminder.objects.filter(user=self.user).exists())
 
     @override_settings(DEBUG=True, TWILIO_TEST_MODE=True)
     def test_test_mode_verifies_phone_without_provider_call_and_requires_consent(self):

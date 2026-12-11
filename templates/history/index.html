@@ -6,12 +6,12 @@
     <form method="GET" class="row g-3 align-items-end">
         <div class="col-md-3">
             <label class="form-label fw-semibold">{{ t.search }}</label>
-            <input type="text" name="q" class="form-control" value="{{ search_query }}" placeholder="Medicine name...">
+            <input type="text" name="q" class="form-control" value="{{ search_query }}" placeholder="{{ t.medicine_name_placeholder }}">
         </div>
         <div class="col-md-3">
-            <label class="form-label fw-semibold">Medicine</label>
+            <label class="form-label fw-semibold">{{ t.medicine_name }}</label>
             <select name="medicine_id" class="form-select">
-                <option value="">All Medicines</option>
+                <option value="">{{ t.all_medicines }}</option>
                 {% for m in medicines %}
                     <option value="{{ m.id }}" {% if medicine_filter == m.id|stringformat:"s" %}selected{% endif %}>{{ m.medicine_name }}</option>
                 {% endfor %}
@@ -20,15 +20,15 @@
         <div class="col-md-2">
             <label class="form-label fw-semibold">{{ t.status }}</label>
             <select name="status" class="form-select">
-                <option value="">All</option>
-                <option value="taken" {% if status_filter == 'taken' %}selected{% endif %}>Taken</option>
-                <option value="not_taken" {% if status_filter == 'not_taken' %}selected{% endif %}>Not Taken</option>
-                <option value="pending" {% if status_filter == 'pending' %}selected{% endif %}>Pending</option>
-                <option value="unacknowledged" {% if status_filter == 'unacknowledged' %}selected{% endif %}>Unacknowledged</option>
+                <option value="">{{ t.all }}</option>
+                <option value="taken" {% if status_filter == 'taken' %}selected{% endif %}>{{ t.status_taken }}</option>
+                <option value="not_taken" {% if status_filter == 'not_taken' %}selected{% endif %}>{{ t.status_not_taken }}</option>
+                <option value="pending" {% if status_filter == 'pending' %}selected{% endif %}>{{ t.status_pending }}</option>
+                <option value="unacknowledged" {% if status_filter == 'unacknowledged' %}selected{% endif %}>{{ t.status_unacknowledged }}</option>
             </select>
         </div>
         <div class="col-md-2">
-            <label class="form-label fw-semibold">Date</label>
+            <label class="form-label fw-semibold">{{ t.date }}</label>
             <input type="date" name="date" class="form-control" value="{{ date_filter }}">
         </div>
         <div class="col-md-2 d-flex gap-2">
@@ -44,11 +44,11 @@
             <table class="table table-hover align-middle">
                 <thead>
                     <tr>
-                        <th>Date</th>
+                        <th>{{ t.date }}</th>
                         <th>{{ t.medicine_name }}</th>
                         <th>{{ t.dosage }}</th>
                         <th>{{ t.scheduled_time }}</th>
-                        <th>Response Time</th>
+                        <th>{{ t.response_time }}</th>
                         <th>{{ t.status }}</th>
                     </tr>
                 </thead>
@@ -61,9 +61,17 @@
                         <td>{{ r.scheduled_time }}</td>
                         <td>{% if r.response_time %}{{ r.response_time|date:"Y-m-d H:i" }}{% else %}—{% endif %}</td>
                         <td>
-                            <span class="badge {% if r.status == 'taken' %}bg-success{% elif r.status == 'not_taken' %}bg-danger{% else %}bg-warning text-dark{% endif %}">
-                                {{ r.get_status_display }}
-                            </span>
+                            {% if r.status == 'taken' %}
+                                <span class="badge bg-success">{{ t.status_taken }}</span>
+                            {% elif r.status == 'not_taken' %}
+                                <span class="badge bg-secondary">{{ t.status_not_taken }}</span>
+                            {% elif r.status == 'missed' %}
+                                <span class="badge bg-danger">{{ t.status_missed }}</span>
+                            {% elif r.status == 'unacknowledged' %}
+                                <span class="badge bg-warning text-dark">{{ t.status_unacknowledged }}</span>
+                            {% else %}
+                                <span class="badge bg-info text-dark">{{ t.status_pending }}</span>
+                            {% endif %}
                         </td>
                     </tr>
                     {% endfor %}
@@ -82,7 +90,7 @@
         </nav>
         {% endif %}
     {% else %}
-        <p class="text-muted mb-0">No history records found.</p>
+        <p class="text-secondary mb-0">{{ t.no_history_records }}</p>
     {% endif %}
 </div>
 {% endblock %}

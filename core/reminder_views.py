@@ -61,6 +61,7 @@ def reminder_dashboard(request):
     ).order_by('-attempted_at', '-id')
     reminders = list(
         MedicineReminder.objects.filter(user=request.user, is_deleted=False)
+        .select_related('medicine')
         .annotate(
             last_sms_at=Subquery(latest_sms_log.values('attempted_at')[:1]),
             last_sms_status=Subquery(latest_sms_log.values('status')[:1]),
@@ -69,16 +70,43 @@ def reminder_dashboard(request):
     )
     todays_reminders = [
         reminder for reminder in reminders
-        if not reminder.is_paused and _reminder_matches_date(reminder, today)
+        if (
+            not reminder.is_paused
+            and _linked_medicine_is_active(reminder, request.user.id)
+            and _reminder_matches_date(reminder, today)
+        )
     ]
     upcoming = []
     reminder_rows = []
     status_labels = dict(ReminderNotificationLog.STATUS_CHOICES)
     for reminder in reminders:
-        occurrence = None if reminder.is_paused else _next_occurrence(reminder, now)
+        linked_medicine_active = _linked_medicine_is_active(reminder, request.user.id)
+        linked_medicine_owned = (
+            reminder.medicine_id is not None
+            and reminder.medicine.user_id == request.user.id
+        )
+        occurrence = (
+            None
+            if reminder.is_paused or not linked_medicine_active
+            else _next_occurrence(reminder, now)
+        )
         reminder_rows.append({
             'reminder': reminder,
             'next_occurrence': occurrence,
+            'linked_medicine_archived': bool(
+                linked_medicine_owned and reminder.medicine.is_archived
+            ),
+            'linked_medicine_inactive': bool(
+                linked_medicine_owned
+                and reminder.medicine.is_active is False
+                and not reminder.medicine.is_archived
+            ),
+            'linked_medicine_name': (
+                reminder.medicine.medicine_name if linked_medicine_owned else ''
+            ),
+            'linked_medicine_invalid': bool(
+                reminder.medicine_id and not linked_medicine_owned
+            ),
             'last_sms_at': reminder.last_sms_at,
             'last_sms_status': status_labels.get(
                 reminder.last_sms_status,
@@ -107,6 +135,17 @@ def reminder_dashboard(request):
     })
 
 
+def _linked_medicine_is_active(reminder, user_id):
+    return (
+        reminder.medicine_id is None
+        or (
+            reminder.medicine.user_id == user_id
+            and reminder.medicine.is_active
+            and not reminder.medicine.is_archived
+        )
+    )
+
+
 @login_required
 def reminder_history(request):
     history = ReminderNotificationLog.objects.filter(
@@ -122,7 +161,7 @@ def reminder_history(request):
 
 @login_required
 def reminder_add(request):
-    form = MedicineReminderForm(request.POST or None)
+    form = MedicineReminderForm(request.POST or None, user=request.user)
     if request.method == 'POST' and form.is_valid():
         reminder = form.save(commit=False)
         reminder.user = request.user
@@ -137,7 +176,11 @@ def reminder_edit(request, reminder_id):
     reminder = get_object_or_404(
         MedicineReminder, id=reminder_id, user=request.user, is_deleted=False
     )
-    form = MedicineReminderForm(request.POST or None, instance=reminder)
+    form = MedicineReminderForm(
+        request.POST or None,
+        instance=reminder,
+        user=request.user,
+    )
     if request.method == 'POST' and form.is_valid():
         updated_reminder = form.save(commit=False)
         updated_reminder.updated_at = india_now_naive()
@@ -159,6 +202,12 @@ def reminder_set_pause(request, reminder_id, action):
     )
     if action not in ('pause', 'resume'):
         messages.error(request, 'Invalid reminder action.')
+    elif (
+        action == 'resume'
+        and reminder.medicine_id
+        and not _linked_medicine_is_active(reminder, request.user.id)
+    ):
+        messages.error(request, 'Restore or activate the linked medicine before resuming this reminder.')
     else:
         reminder.is_paused = action == 'pause'
         reminder.updated_at = india_now_naive()

@@ -1,117 +1,143 @@
 {% extends "base.html" %}
-{% block title %}Caregiver Dashboard - {{ t.app_name }}{% endblock %}
+{% block title %}{{ t.page_caregiver_dashboard }} - {{ t.app_name }}{% endblock %}
 {% block content %}
-<div class="card-clean p-3 p-md-4 mb-4">
-    <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3">
-        <div>
-            <h5 class="fw-bold mb-1"><i class="bi bi-phone me-2"></i>Medicine reminder notifications</h5>
-            {% if notification_preferences.phone_verified_at %}
-                <p class="text-muted mb-0">
-                    Your verified number: {{ notification_preferences.phone_number }} ·
-                    SMS {% if notification_preferences.sms_enabled %}on{% else %}off{% endif %} ·
-                    WhatsApp {% if notification_preferences.whatsapp_enabled %}on{% else %}off{% endif %}
-                </p>
-            {% else %}
-                <p class="text-warning mb-0">No verified mobile number. Verify your number to receive your own SMS or WhatsApp reminders.</p>
-            {% endif %}
-        </div>
-        <a href="{% url 'notification_preferences' %}" class="btn btn-outline-primary">Notification settings</a>
-    </div>
-</div>
-<div class="card-clean p-4 mb-4">
-    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
-        <div>
-            <h4 class="fw-bold mb-1"><i class="bi bi-box-seam me-2"></i>My medicine stock</h4>
-            <p class="text-muted mb-0">{{ inventory_total_medicines }} medicines · {{ inventory_available_batches }} available batches · {{ inventory_low_stock_count }} low-stock</p>
-        </div>
-        <a href="{% url 'inventory_index' %}" class="btn btn-outline-primary">Manage inventory</a>
-    </div>
-    {% if inventory_alerts %}
-        <div class="d-grid gap-2 mt-3">
-            {% for alert in inventory_alerts %}
-                <a class="alert {% if alert.alert_type == 'expired' %}alert-danger{% else %}alert-warning{% endif %} py-2 mb-0 text-decoration-none" href="{% url 'inventory_index' %}">
-                    <i class="bi bi-exclamation-circle me-1"></i>{{ alert.message }}
-                </a>
-            {% endfor %}
-        </div>
-    {% endif %}
-</div>
-<div class="d-flex justify-content-between align-items-center mb-4">
+<section class="dashboard-welcome d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3 mb-4">
     <div>
-        <h2 class="fw-bold mb-1">{{ t.welcome }}, {{ user.name }} ({{ t.role_caregiver }})</h2>
-        <p class="text-muted mb-0">{{ t.today_date }}: <strong>{{ today|date:"F d, Y" }}</strong></p>
+        <p class="text-secondary fw-semibold mb-1">{{ t.role_caregiver }}</p>
+        <h2 class="h2 mb-1">{{ t.welcome }}, {{ user.name }}</h2>
+        <p class="text-secondary mb-0">{{ today|date:"d/m/Y" }}</p>
     </div>
     <a href="{% url 'caregivers_index' %}" class="btn btn-primary-teal btn-elder-lg">
-        <i class="bi bi-link-45deg me-2"></i>Link Elderly User
+        <i class="bi bi-link-45deg me-2" aria-hidden="true"></i>{{ t.link_elderly_user }}
     </a>
-</div>
+</section>
 
-{% if elder_summaries %}
-    {% for item in elder_summaries %}
-    <div class="card-clean p-4 mb-4">
-        <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center mb-3">
-            <h4 class="fw-bold mb-0"><i class="bi bi-person-heart me-2"></i>{{ item.elder.name }}</h4>
-            <div class="d-flex gap-2 mt-2 mt-md-0">
-                <span class="badge bg-success">Taken: {{ item.taken }}</span>
-                <span class="badge bg-danger">Not Taken: {{ item.not_taken }}</span>
-                <span class="badge bg-warning text-dark">Missed/Unack: {{ item.missed }}</span>
-                <span class="badge bg-secondary">Pending: {{ item.pending }}</span>
-            </div>
-        </div>
-        {% if item.doses %}
-            <div class="table-responsive">
-                <table class="table table-hover align-middle mb-0">
-                    <thead>
-                        <tr>
-                            <th>{{ t.medicine_name }}</th>
-                            <th>{{ t.dosage }}</th>
-                            <th>{{ t.scheduled_time }}</th>
-                            <th>{{ t.status }}</th>
-                            <th>Response Time</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {% for dose in item.doses %}
-                        <tr>
-                            <td class="fw-semibold">{{ dose.medicine.medicine_name }}</td>
-                            <td>{{ dose.medicine.dosage }}</td>
-                            <td>{{ dose.scheduled_time }}</td>
-                            <td>
-                                <span class="badge {% if dose.status == 'taken' %}bg-success{% elif dose.status == 'not_taken' %}bg-danger{% else %}bg-warning text-dark{% endif %}">
-                                    {{ dose.get_status_display }}
-                                </span>
-                            </td>
-                            <td>{% if dose.response_time %}{{ dose.response_time|date:"H:i" }}{% else %}—{% endif %}</td>
-                        </tr>
-                        {% endfor %}
-                    </tbody>
-                </table>
-            </div>
-        {% else %}
-            <p class="text-muted mb-0">No medicines scheduled for today.</p>
-        {% endif %}
-    </div>
-    {% endfor %}
-{% else %}
-    <div class="card-clean p-4 mb-4">
-        <p class="mb-2">You have no approved elderly user links yet.</p>
-        <a href="{% url 'caregivers_index' %}" class="btn btn-primary-teal">Enter Invitation Code</a>
-    </div>
-{% endif %}
-
-<div class="card-clean p-4">
-    <h5 class="fw-bold mb-3"><i class="bi bi-bell me-2"></i>Recent Notifications</h5>
-    {% if notifications %}
-        <ul class="list-group list-group-flush">
-            {% for n in notifications %}
-            <li class="list-group-item px-0 d-flex justify-content-between align-items-center">
-                <span>{{ n.message }}</span>
-                <small class="text-muted">{{ n.created_at|date:"Y-m-d H:i" }}</small>
-            </li>
+<div class="row g-4 align-items-start">
+    <section class="col-xl-8">
+        {% if elder_summaries %}
+            {% for item in elder_summaries %}
+                <article class="card-clean mb-4">
+                    <div class="d-flex flex-column flex-lg-row justify-content-between align-items-lg-center gap-3 mb-3">
+                        <div>
+                            <h2 class="h4 mb-1"><i class="bi bi-person-heart me-2 text-primary" aria-hidden="true"></i>{{ item.elder.name }}</h2>
+                            <p class="text-secondary mb-0">{{ t.today_doses }}</p>
+                        </div>
+                        <div class="d-flex flex-wrap gap-2">
+                            <span class="badge bg-success">{{ t.status_taken }}: {{ item.taken }}</span>
+                            <span class="badge bg-secondary">{{ t.status_not_taken }}: {{ item.not_taken }}</span>
+                            <span class="badge bg-warning text-dark">{{ t.missed_doses }}: {{ item.missed }}</span>
+                            <span class="badge bg-info text-dark">{{ t.pending_doses }}: {{ item.pending }}</span>
+                        </div>
+                    </div>
+                    {% if item.doses %}
+                        <div class="table-responsive">
+                            <table class="table table-hover align-middle">
+                                <thead>
+                                    <tr>
+                                        <th>{{ t.medicine_name }}</th>
+                                        <th>{{ t.dosage }}</th>
+                                        <th>{{ t.scheduled_time }}</th>
+                                        <th>{{ t.status }}</th>
+                                        <th>{{ t.response_time }}</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {% for dose in item.doses %}
+                                        <tr>
+                                            <td class="fw-semibold">{{ dose.medicine.medicine_name }}</td>
+                                            <td>{{ dose.medicine.dosage }}</td>
+                                            <td>{{ dose.scheduled_time }}</td>
+                                            <td>
+                                                {% if dose.status == 'taken' %}
+                                                    <span class="badge bg-success">{{ t.status_taken }}</span>
+                                                {% elif dose.status == 'not_taken' %}
+                                                    <span class="badge bg-secondary">{{ t.status_not_taken }}</span>
+                                                {% elif dose.status == 'missed' %}
+                                                    <span class="badge bg-danger">{{ t.status_missed }}</span>
+                                                {% elif dose.status == 'unacknowledged' %}
+                                                    <span class="badge bg-warning text-dark">{{ t.status_unacknowledged }}</span>
+                                                {% else %}
+                                                    <span class="badge bg-info text-dark">{{ t.status_pending }}</span>
+                                                {% endif %}
+                                            </td>
+                                            <td>{% if dose.response_time %}{{ dose.response_time|date:"H:i" }}{% else %}—{% endif %}</td>
+                                        </tr>
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
+                    {% else %}
+                        <div class="empty-state empty-state-compact">
+                            <i class="bi bi-calendar-check" aria-hidden="true"></i>
+                            <p class="mb-0">{{ t.no_medicines }}</p>
+                        </div>
+                    {% endif %}
+                </article>
             {% endfor %}
-        </ul>
-    {% else %}
-        <p class="text-muted mb-0">No notifications yet.</p>
-    {% endif %}
+        {% else %}
+            <section class="card-clean">
+                <div class="empty-state">
+                    <i class="bi bi-people" aria-hidden="true"></i>
+                    <p class="mb-0">{{ t.no_approved_links }}</p>
+                    <a href="{% url 'caregivers_index' %}" class="btn btn-primary-teal">{{ t.enter_invitation_code }}</a>
+                </div>
+            </section>
+        {% endif %}
+    </section>
+
+    <aside class="col-xl-4">
+        {% if inventory_total_medicines %}
+            <section class="card-clean mb-4">
+                <div class="d-flex justify-content-between align-items-start gap-3">
+                    <div>
+                        <h2 class="h4 mb-1">{{ t.my_medicine_stock }}</h2>
+                        <p class="text-secondary mb-0">{{ inventory_total_medicines }} {{ t.inventory_medicines|lower }} · {{ inventory_available_batches }} {{ t.available_batches|lower }}</p>
+                    </div>
+                    <span class="badge {% if inventory_low_stock_count %}bg-warning text-dark{% else %}bg-success{% endif %}">{{ t.low_stock }}: {{ inventory_low_stock_count }}</span>
+                </div>
+                {% if inventory_alerts %}
+                    <div class="d-grid gap-2 mt-3">
+                        {% for alert in inventory_alerts %}
+                            <a class="alert {% if alert.alert_type == 'expired' %}alert-danger{% else %}alert-warning{% endif %} mb-0 text-decoration-none" href="{% url 'inventory_index' %}">
+                                <i class="bi bi-exclamation-circle me-2" aria-hidden="true"></i>{{ alert.message }}
+                            </a>
+                        {% endfor %}
+                    </div>
+                {% endif %}
+                <a href="{% url 'inventory_index' %}" class="btn btn-outline-primary w-100 mt-3">{{ t.manage_stock }}</a>
+            </section>
+        {% endif %}
+
+        <section class="card-clean mb-4">
+            <h2 class="h4 mb-3">{{ t.medicine_reminder_notifications }}</h2>
+            {% if notification_preferences.phone_verified_at %}
+                <p class="text-secondary mb-3">{{ t.verified_number }}: {{ notification_preferences.phone_number }} · {{ t.sms }}: {% if notification_preferences.sms_enabled %}{{ t.on }}{% else %}{{ t.off }}{% endif %}</p>
+            {% else %}
+                <p class="text-secondary mb-3">{{ t.no_verified_number }}</p>
+            {% endif %}
+            <a href="{% url 'notification_preferences' %}" class="btn btn-outline-primary w-100">{{ t.notification_settings }}</a>
+        </section>
+
+        <section class="card-clean">
+            <div class="d-flex justify-content-between align-items-center gap-2 mb-2">
+                <h2 class="h4 mb-0">{{ t.recent_notifications }}</h2>
+                <a href="{% url 'notifications' %}" class="btn btn-icon btn-outline-secondary" aria-label="{{ t.nav_notifications }}">
+                    <i class="bi bi-bell" aria-hidden="true"></i>
+                </a>
+            </div>
+            {% if notifications %}
+                <ul class="list-group list-group-flush">
+                    {% for notification in notifications %}
+                        <li class="list-group-item px-0">
+                            <div>{{ notification.message }}</div>
+                            <small class="text-secondary">{{ notification.created_at|date:"d/m/Y H:i" }}</small>
+                        </li>
+                    {% endfor %}
+                </ul>
+            {% else %}
+                <p class="text-secondary mb-0">{{ t.no_notifications }}</p>
+            {% endif %}
+        </section>
+    </aside>
 </div>
 {% endblock %}

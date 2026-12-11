@@ -8,7 +8,7 @@
                 <h2 class="fw-bold mb-0"><i class="bi bi-alarm me-2"></i>{{ page_title }}</h2>
                 <a class="btn btn-outline-secondary" href="{% url 'automatic_reminders' %}">Back</a>
             </div>
-            <p class="text-muted">Times are interpreted in Asia/Kolkata. Notifications are sent only to your verified number for channels you explicitly enabled. <a href="{% url 'notification_preferences' %}">Manage phone verification and consent</a>.</p>
+            <p class="text-muted">Times are interpreted in Asia/Kolkata. Create one reminder per scheduled time; you can add multiple times for the same medicine. Notifications are sent only to your verified number for channels you explicitly enabled. <a href="{% url 'notification_preferences' %}">Manage phone verification and consent</a>.</p>
             <form method="post" novalidate>
                 {% csrf_token %}
                 {% for field in form %}

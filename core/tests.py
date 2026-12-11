@@ -10,6 +10,7 @@ from unittest.mock import patch
 from django.conf import settings
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
+from django.db import IntegrityError, transaction
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from PIL import Image, ImageDraw, ImageFont
@@ -24,6 +25,7 @@ from core.models import (
     MedicineSchedule,
     NotificationPreferences,
     PhoneVerification,
+    ReminderNotificationDelivery,
     Prescription,
     ReminderNotificationLog,
     User,
@@ -867,6 +869,66 @@ class TwilioMedicineReminderTests(TestCase):
         due_reminder.refresh_from_db()
         self.assertTrue(due_reminder.is_deleted)
 
+    def test_multiple_times_for_one_medicine_show_next_and_last_sms_status(self):
+        first = self._create_reminder(
+            reminder_time=self.now.replace(hour=8, minute=0).time()
+        )
+        self._create_reminder(
+            reminder_time=self.now.replace(hour=13, minute=0).time()
+        )
+        ReminderNotificationLog.objects.create(
+            user=self.user,
+            reminder=first,
+            medicine_name=first.medicine_name,
+            dosage=first.dosage,
+            occurrence_at=self.now.replace(tzinfo=None) - timedelta(days=1),
+            channel='sms',
+            status='delivered',
+        )
+
+        response = self.client.get(reverse('automatic_reminders'))
+
+        self.assertEqual(MedicineReminder.objects.filter(
+            user=self.user,
+            medicine_name='Paracetamol',
+        ).count(), 2)
+        self.assertContains(response, 'Next reminder')
+        self.assertContains(response, 'Last SMS attempt')
+        self.assertContains(response, 'Delivered')
+
+    def test_sms_history_is_scoped_to_logged_in_user(self):
+        own_reminder = self._create_reminder()
+        other_reminder = MedicineReminder.objects.create(
+            user=self.other_user,
+            medicine_name='Private Other Medicine',
+            dosage='1 capsule',
+            reminder_time=self.now.time(),
+            start_date=self.now.date(),
+            frequency='daily',
+            weekdays=[],
+            instructions='after_food',
+            notification_type='sms',
+        )
+        for user, reminder in (
+            (self.user, own_reminder),
+            (self.other_user, other_reminder),
+        ):
+            ReminderNotificationLog.objects.create(
+                user=user,
+                reminder=reminder,
+                medicine_name=reminder.medicine_name,
+                dosage=reminder.dosage,
+                occurrence_at=self.now.replace(tzinfo=None),
+                channel='sms',
+                status='delivered',
+            )
+
+        response = self.client.get(reverse('medicine_reminder_history'))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Paracetamol')
+        self.assertNotContains(response, 'Private Other Medicine')
+
     def test_primary_dashboard_shows_phone_verification_warning(self):
         response = self.client.get(reverse('dashboard'))
         self.assertEqual(response.status_code, 200)
@@ -1042,6 +1104,39 @@ class TwilioMedicineReminderTests(TestCase):
         self.assertEqual(ReminderNotificationLog.objects.get().status, 'simulated')
         send_mock.assert_not_called()
 
+    def test_delivery_is_database_unique_per_reminder_occurrence_and_channel(self):
+        reminder = self._create_reminder()
+        occurrence_at = (self.now - timedelta(minutes=1)).replace(tzinfo=None)
+        ReminderNotificationDelivery.objects.create(
+            user=self.user,
+            reminder=reminder,
+            occurrence_at=occurrence_at,
+            channel='sms',
+            attempt_number=1,
+            status='sent',
+        )
+
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                ReminderNotificationDelivery.objects.create(
+                    user=self.user,
+                    reminder=reminder,
+                    occurrence_at=occurrence_at,
+                    channel='sms',
+                    attempt_number=2,
+                    status='sent',
+                )
+
+        ReminderNotificationDelivery.objects.create(
+            user=self.user,
+            reminder=reminder,
+            occurrence_at=occurrence_at,
+            channel='whatsapp',
+            attempt_number=1,
+            status='sent',
+        )
+        self.assertEqual(ReminderNotificationDelivery.objects.filter(reminder=reminder).count(), 2)
+
     @override_settings(TWILIO_TEST_MODE=False)
     def test_sms_and_whatsapp_are_sent_once_with_sid_recorded(self):
         reminder = self._create_reminder(notification_type='both')
@@ -1068,6 +1163,36 @@ class TwilioMedicineReminderTests(TestCase):
         self.assertEqual(ReminderNotificationLog.objects.exclude(twilio_message_sid__isnull=True).count(), 2)
 
     @override_settings(TWILIO_TEST_MODE=False)
+    def test_multiple_medicines_due_at_same_time_each_send_once(self):
+        first = self._create_reminder()
+        second = self._create_reminder(
+            medicine_name='Cimetidine',
+            dosage='50 mg',
+        )
+        self._enable_channel('sms')
+        with patch(
+            'core.reminder_services.send_message',
+            side_effect=[
+                TwilioMessageResult(sid='SM' + 'h' * 32, status='queued'),
+                TwilioMessageResult(sid='SM' + 'i' * 32, status='queued'),
+            ],
+        ) as send_mock:
+            sent = process_due_reminders(now=self.now)
+            duplicate = process_due_reminders(now=self.now)
+
+        self.assertEqual(sent['sent'], 2)
+        self.assertEqual(duplicate['duplicate'], 2)
+        self.assertEqual(send_mock.call_count, 2)
+        sms_bodies = [call.args[2] for call in send_mock.call_args_list]
+        self.assertEqual(len(set(sms_bodies)), 1)
+        for body in sms_bodies:
+            self.assertNotIn(first.medicine_name, body)
+            self.assertNotIn(first.dosage, body)
+            self.assertNotIn(second.medicine_name, body)
+            self.assertNotIn(second.dosage, body)
+        self.assertEqual(ReminderNotificationLog.objects.filter(status='sent').count(), 2)
+
+    @override_settings(TWILIO_TEST_MODE=False)
     def test_expired_paused_and_non_selected_weekday_reminders_are_not_sent(self):
         self._create_reminder(is_paused=True)
         self._create_reminder(
@@ -1086,6 +1211,34 @@ class TwilioMedicineReminderTests(TestCase):
         self.assertEqual(summary['due'], 0)
         self.assertFalse(ReminderNotificationLog.objects.exists())
         send_mock.assert_not_called()
+
+    @override_settings(TWILIO_TEST_MODE=False)
+    def test_selected_weekday_reminder_is_sent_only_on_selected_day(self):
+        matching = self._create_reminder(
+            medicine_name='Selected weekday medicine',
+            frequency='weekdays',
+            weekdays=[self.now.weekday()],
+        )
+        self._create_reminder(
+            medicine_name='Wrong weekday medicine',
+            frequency='weekdays',
+            weekdays=[(self.now.weekday() + 1) % 7],
+        )
+        self._enable_channel('sms')
+        with patch(
+            'core.reminder_services.send_message',
+            return_value=TwilioMessageResult(sid='SM' + 'j' * 32, status='queued'),
+        ) as send_mock:
+            summary = process_due_reminders(now=self.now)
+
+        self.assertEqual(summary['sent'], 1)
+        self.assertEqual(send_mock.call_count, 1)
+        self.assertTrue(ReminderNotificationLog.objects.filter(reminder=matching).exists())
+        self.assertFalse(
+            ReminderNotificationLog.objects.filter(
+                medicine_name='Wrong weekday medicine'
+            ).exists()
+        )
 
     @override_settings(TWILIO_TEST_MODE=False)
     def test_rate_limit_failure_is_logged_and_retried_without_duplicate_occurrence(self):
@@ -1118,6 +1271,22 @@ class TwilioMedicineReminderTests(TestCase):
         NotificationPreferences.objects.create(user=self.user, phone_number='+919876543210')
         with patch('core.reminder_services.send_message') as send_mock:
             summary = process_due_reminders(now=self.now)
+        self.assertEqual(summary['skipped'], 1)
+        self.assertEqual(ReminderNotificationLog.objects.get().status, 'skipped')
+        send_mock.assert_not_called()
+
+    @override_settings(TWILIO_TEST_MODE=False)
+    def test_verified_number_without_sms_consent_is_skipped(self):
+        self._create_reminder()
+        NotificationPreferences.objects.create(
+            user=self.user,
+            phone_number='+919876543210',
+            phone_verified_at=self.now.replace(tzinfo=None),
+            sms_enabled=False,
+        )
+        with patch('core.reminder_services.send_message') as send_mock:
+            summary = process_due_reminders(now=self.now)
+
         self.assertEqual(summary['skipped'], 1)
         self.assertEqual(ReminderNotificationLog.objects.get().status, 'skipped')
         send_mock.assert_not_called()

@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 
 from django.conf import settings
 from django.contrib.auth.hashers import check_password, make_password
-from django.db import IntegrityError, transaction
+from django.db import transaction
 from django.db.models import Q
 
 from core.models import (
@@ -12,6 +12,7 @@ from core.models import (
     MedicineReminder,
     NotificationPreferences,
     PhoneVerification,
+    ReminderNotificationDelivery,
     ReminderNotificationLog,
     User,
 )
@@ -39,17 +40,23 @@ class VerificationError(Exception):
     pass
 
 
-def format_medicine_reminder(reminder):
+def format_medicine_reminder(reminder, channel):
+    if channel == 'sms':
+        return (
+            'MediCare Elder: It is time for a scheduled dose. '
+            'Please take your medicine as prescribed. Reply STOP to opt out.'
+        )
+
     instruction = dict(Medicine.FOOD_CHOICES).get(reminder.instructions, 'As directed')
-    display_time = reminder.reminder_time.strftime('%I:%M %p').lstrip('0')
+    display_time = reminder.reminder_time.strftime('%I:%M %p')
     return (
-        'MEDICINE REMINDER\n\n'
-        'Hello! It is time to take your medicine.\n\n'
+        'Medicine Reminder - MediCare Elder\n\n'
+        'It is time to take your medicine.\n\n'
         f'Medicine: {reminder.medicine_name}\n'
         f'Dosage: {reminder.dosage}\n'
         f'Time: {display_time}\n'
-        f'Instructions: {instruction}.\n\n'
-        "Please follow your doctor's prescription. Reply STOP to opt out."
+        f'Instruction: {instruction}.\n\n'
+        'Please take your medicine as prescribed. Reply STOP to opt out.'
     )
 
 
@@ -68,51 +75,86 @@ def _channel_is_enabled(preferences, channel):
 
 
 def _create_attempt(reminder, occurrence_at, channel, status='sending', **extra):
-    existing = ReminderNotificationLog.objects.filter(
-        reminder=reminder,
-        occurrence_at=occurrence_at,
-        channel=channel,
-    ).order_by('-attempt_number').first()
+    now = india_now_naive()
+    with transaction.atomic():
+        delivery, created = ReminderNotificationDelivery.objects.get_or_create(
+            reminder=reminder,
+            occurrence_at=occurrence_at,
+            channel=channel,
+            defaults={
+                'user_id': reminder.user_id,
+                'status': 'sending',
+                'created_at': now,
+                'updated_at': now,
+            },
+        )
+        delivery = ReminderNotificationDelivery.objects.select_for_update().get(pk=delivery.pk)
 
-    if existing:
-        if existing.status == 'sending':
-            if india_now_naive() - existing.attempted_at > STALE_SEND_AFTER:
-                existing.status = 'unknown'
-                existing.error_message = (
-                    'Delivery outcome was not confirmed; retry stopped to prevent a duplicate.'
-                )
-                existing.updated_at = india_now_naive()
-                existing.save(update_fields=['status', 'error_message', 'updated_at'])
-            return None
-        if existing.status in FINAL_STATUSES:
-            return None
-        if existing.status in RETRYABLE_STATUSES and not existing.retryable:
-            return None
-        if existing.attempt_number >= MAX_DELIVERY_ATTEMPTS:
-            return None
-        attempt_number = existing.attempt_number + 1
-    else:
-        attempt_number = 1
+        if not created:
+            if delivery.status == 'sending':
+                if now - delivery.updated_at > STALE_SEND_AFTER:
+                    delivery.status = 'unknown'
+                    delivery.retryable = False
+                    delivery.updated_at = now
+                    delivery.save(update_fields=['status', 'retryable', 'updated_at'])
+                    latest_attempt = ReminderNotificationLog.objects.filter(
+                        reminder=reminder,
+                        occurrence_at=occurrence_at,
+                        channel=channel,
+                    ).order_by('-attempt_number').first()
+                    if latest_attempt and latest_attempt.status == 'sending':
+                        latest_attempt.status = 'unknown'
+                        latest_attempt.error_message = (
+                            'Delivery outcome was not confirmed; retry stopped to prevent a duplicate.'
+                        )
+                        latest_attempt.updated_at = now
+                        latest_attempt.save(update_fields=['status', 'error_message', 'updated_at'])
+                return None
+            if delivery.status in FINAL_STATUSES:
+                return None
+            if delivery.status in RETRYABLE_STATUSES and not delivery.retryable:
+                return None
+            if delivery.attempt_number >= MAX_DELIVERY_ATTEMPTS:
+                return None
 
-    try:
-        attempt, created = ReminderNotificationLog.objects.get_or_create(
+        attempt_number = delivery.attempt_number + 1
+        delivery.attempt_number = attempt_number
+        delivery.status = status
+        delivery.retryable = False
+        delivery.updated_at = now
+        delivery.save(update_fields=[
+            'attempt_number',
+            'status',
+            'retryable',
+            'updated_at',
+        ])
+        return ReminderNotificationLog.objects.create(
             reminder=reminder,
             occurrence_at=occurrence_at,
             channel=channel,
             attempt_number=attempt_number,
-            defaults={
-                'user_id': reminder.user_id,
-                'medicine_name': reminder.medicine_name,
-                'dosage': reminder.dosage,
-                'status': status,
-                'attempted_at': india_now_naive(),
-                'updated_at': india_now_naive(),
-                **extra,
-            },
+            user_id=reminder.user_id,
+            medicine_name=reminder.medicine_name,
+            dosage=reminder.dosage,
+            status=status,
+            attempted_at=now,
+            updated_at=now,
+            **extra,
         )
-    except IntegrityError:
-        return None
-    return attempt if created else None
+
+
+def record_delivery_status(reminder_id, occurrence_at, channel, status, retryable=False):
+    with transaction.atomic():
+        delivery = ReminderNotificationDelivery.objects.select_for_update().filter(
+            reminder_id=reminder_id,
+            occurrence_at=occurrence_at,
+            channel=channel,
+        ).first()
+        if delivery:
+            delivery.status = status
+            delivery.retryable = retryable
+            delivery.updated_at = india_now_naive()
+            delivery.save(update_fields=['status', 'retryable', 'updated_at'])
 
 
 def _deliver_channel(reminder, occurrence_at, channel, dry_run=False):
@@ -138,13 +180,15 @@ def _deliver_channel(reminder, occurrence_at, channel, dry_run=False):
     if not attempt:
         return 'duplicate'
 
-    body = format_medicine_reminder(reminder)
-    content_variables = {
-        '1': reminder.medicine_name,
-        '2': reminder.dosage,
-        '3': reminder.reminder_time.strftime('%I:%M %p').lstrip('0'),
-        '4': dict(Medicine.FOOD_CHOICES).get(reminder.instructions, 'As directed'),
-    }
+    body = format_medicine_reminder(reminder, channel)
+    content_variables = {}
+    if channel == 'whatsapp':
+        content_variables = {
+            '1': reminder.medicine_name,
+            '2': reminder.dosage,
+            '3': reminder.reminder_time.strftime('%I:%M %p'),
+            '4': dict(Medicine.FOOD_CHOICES).get(reminder.instructions, 'As directed'),
+        }
     try:
         result = send_message(
             channel,
@@ -161,6 +205,13 @@ def _deliver_channel(reminder, occurrence_at, channel, dry_run=False):
         attempt.save(update_fields=[
             'status', 'retryable', 'error_code', 'error_message', 'updated_at',
         ])
+        record_delivery_status(
+            reminder.id,
+            occurrence_at,
+            channel,
+            attempt.status,
+            retryable=attempt.retryable,
+        )
         if channel == 'sms' and exc.code == '21610':
             preferences.sms_enabled = False
             preferences.sms_revoked_at = india_now_naive()
@@ -198,6 +249,7 @@ def _deliver_channel(reminder, occurrence_at, channel, dry_run=False):
         'error_message',
         'updated_at',
     ])
+    record_delivery_status(reminder.id, occurrence_at, channel, attempt.status)
     return attempt.status
 
 

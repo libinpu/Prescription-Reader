@@ -3,7 +3,9 @@ from datetime import datetime, timedelta
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.core.paginator import Paginator
 from django.db import transaction
+from django.db.models import OuterRef, Subquery
 from django.http import HttpResponse, HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.csrf import csrf_exempt
@@ -23,6 +25,7 @@ from core.reminder_forms import (
 )
 from core.reminder_services import (
     VerificationError,
+    record_delivery_status,
     request_phone_verification,
     update_notification_preferences,
     verify_phone_number,
@@ -52,20 +55,36 @@ def _next_occurrence(reminder, now, max_days=7):
 def reminder_dashboard(request):
     now = india_now()
     today = now.date()
+    latest_sms_log = ReminderNotificationLog.objects.filter(
+        reminder_id=OuterRef('pk'),
+        channel='sms',
+    ).order_by('-attempted_at', '-id')
     reminders = list(
-        MedicineReminder.objects.filter(user=request.user, is_deleted=False).order_by(
-            'reminder_time', 'medicine_name'
+        MedicineReminder.objects.filter(user=request.user, is_deleted=False)
+        .annotate(
+            last_sms_at=Subquery(latest_sms_log.values('attempted_at')[:1]),
+            last_sms_status=Subquery(latest_sms_log.values('status')[:1]),
         )
+        .order_by('reminder_time', 'medicine_name')
     )
     todays_reminders = [
         reminder for reminder in reminders
         if not reminder.is_paused and _reminder_matches_date(reminder, today)
     ]
     upcoming = []
+    reminder_rows = []
+    status_labels = dict(ReminderNotificationLog.STATUS_CHOICES)
     for reminder in reminders:
-        if reminder.is_paused:
-            continue
-        occurrence = _next_occurrence(reminder, now)
+        occurrence = None if reminder.is_paused else _next_occurrence(reminder, now)
+        reminder_rows.append({
+            'reminder': reminder,
+            'next_occurrence': occurrence,
+            'last_sms_at': reminder.last_sms_at,
+            'last_sms_status': status_labels.get(
+                reminder.last_sms_status,
+                reminder.last_sms_status or '',
+            ),
+        })
         if occurrence:
             upcoming.append((occurrence, reminder))
     upcoming.sort(key=lambda item: item[0])
@@ -80,11 +99,24 @@ def reminder_dashboard(request):
         'today': today,
         'todays_reminders': todays_reminders,
         'upcoming_reminders': upcoming[:10],
-        'reminders': reminders,
+        'reminder_rows': reminder_rows,
         'sms_logs': [log for log in logs if log.channel == 'sms'],
         'whatsapp_logs': [log for log in logs if log.channel == 'whatsapp'],
         'notification_preferences': preferences,
         'test_mode': settings.TWILIO_TEST_MODE,
+    })
+
+
+@login_required
+def reminder_history(request):
+    history = ReminderNotificationLog.objects.filter(
+        user=request.user,
+        channel='sms',
+    ).select_related('reminder').order_by('-attempted_at', '-id')
+    page_obj = Paginator(history, 50).get_page(request.GET.get('page'))
+    return render(request, 'reminders/history.html', {
+        'page_obj': page_obj,
+        'logs': page_obj.object_list,
     })
 
 
@@ -263,6 +295,13 @@ def twilio_status_callback(request):
             log.save(update_fields=[
                 'status', 'provider_status', 'error_code', 'error_message', 'updated_at',
             ])
+            if log.reminder_id:
+                record_delivery_status(
+                    log.reminder_id,
+                    log.occurrence_at,
+                    log.channel,
+                    mapped_status,
+                )
             if log.channel == 'sms' and log.error_code == '21610':
                 preferences = NotificationPreferences.objects.filter(user_id=log.user_id).first()
                 if preferences and preferences.sms_enabled:

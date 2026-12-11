@@ -46,6 +46,11 @@ urlpatterns = [
     path('reminders/confirm/<int:dose_id>/', views.confirm_dose, name='confirm_dose'),
     path('reminders/snooze/<int:dose_id>/', views.snooze_dose, name='snooze_dose'),
     path('medicine-reminders/', reminder_views.reminder_dashboard, name='automatic_reminders'),
+    path(
+        'medicine-reminders/history/',
+        reminder_views.reminder_history,
+        name='medicine_reminder_history',
+    ),
     path('medicine-reminders/add/', reminder_views.reminder_add, name='medicine_reminder_add'),
     path(
         'medicine-reminders/<int:reminder_id>/edit/',

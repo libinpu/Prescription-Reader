@@ -497,6 +497,34 @@ class ReminderNotificationLog(models.Model):
         return f'{self.channel} {self.status} for {self.medicine_name}'
 
 
+class ReminderNotificationDelivery(models.Model):
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='reminder_deliveries')
+    reminder = models.ForeignKey(
+        MedicineReminder,
+        on_delete=models.CASCADE,
+        related_name='notification_deliveries',
+    )
+    occurrence_at = models.DateTimeField()
+    channel = models.CharField(max_length=12, choices=ReminderNotificationLog.CHANNEL_CHOICES)
+    attempt_number = models.PositiveSmallIntegerField(default=0)
+    status = models.CharField(
+        max_length=12,
+        choices=ReminderNotificationLog.STATUS_CHOICES,
+        default='sending',
+    )
+    retryable = models.BooleanField(default=False)
+    created_at = models.DateTimeField(default=india_now_naive)
+    updated_at = models.DateTimeField(default=india_now_naive)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=['reminder', 'occurrence_at', 'channel'],
+                name='uq_rmd_delivery_occ_channel',
+            ),
+        ]
+
+
 class Workspace(models.Model):
     TYPE_CHOICES = [
         ('family', 'Family Workspace'),

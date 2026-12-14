@@ -58,7 +58,7 @@ TRANSLATIONS = {
         'test_sms_description': 'Send a test SMS to your verified number. SMS consent is required; limited to one test per minute.',
         'send_test_sms': 'Send test SMS',
         'test_browser_notification': 'Test browser notification',
-        'sms_test_body': "Medicine reminder: It's time to take your medicine. (Test)",
+        'sms_test_body': 'Medicine reminder. It is time for your medicine. Please open Prescription Reader.',
         'test_sms_sent': 'Test SMS was accepted by Twilio.',
         'test_sms_test_mode': 'Test mode is on; no real SMS was sent.',
         'test_sms_rate_limited': 'You can send a test SMS once per minute. Please wait before trying again.',
@@ -243,7 +243,7 @@ TRANSLATIONS = {
         'test_sms_description': 'സ്ഥിരീകരിച്ച നമ്പറിലേക്ക് ഒരു പരീക്ഷണ എസ്എംഎസ് അയയ്ക്കുക. എസ്എംഎസ് സമ്മതം ആവശ്യമാണ്; മിനിറ്റിൽ ഒരു പരീക്ഷണം മാത്രം.',
         'send_test_sms': 'പരീക്ഷണ എസ്എംഎസ് അയയ്ക്കുക',
         'test_browser_notification': 'ബ്രൗസർ അറിയിപ്പ് പരിശോധിക്കുക',
-        'sms_test_body': 'മരുന്ന് കഴിക്കാൻ സമയമായി. (ടെസ്റ്റ്)',
+        'sms_test_body': 'മരുന്ന് ഓർമ്മപ്പെടുത്തൽ. മരുന്ന് കഴിക്കേണ്ട സമയമായി. ദയവായി Prescription Reader തുറക്കുക.',
         'test_sms_sent': 'പരീക്ഷണ എസ്എംഎസ് Twilio സ്വീകരിച്ചു.',
         'test_sms_test_mode': 'ടെസ്റ്റ് മോഡ് ഓണാണ്; യഥാർത്ഥ എസ്എംഎസ് അയച്ചിട്ടില്ല.',
         'test_sms_rate_limited': 'മിനിറ്റിൽ ഒരു പരീക്ഷണ എസ്എംഎസ് മാത്രം അയയ്ക്കാം. വീണ്ടും ശ്രമിക്കുന്നതിന് മുമ്പ് കാത്തിരിക്കുക.',
@@ -370,6 +370,25 @@ TRANSLATIONS = {
         'history_feature_description': 'രേഖപ്പെടുത്തിയ ഡോസ് പ്രവർത്തനങ്ങൾ പരിശോധിച്ച് തുടർപരിചരണത്തിനായി സൂക്ഷിക്കുക.',
     }
 }
+
+TRANSLATIONS['en'].update({
+    'voice_assistant_ready': 'Voice assistant ready. Say or press a key for help.',
+    'voice_assistant_help': 'Shortcuts. N for next medicine. R to read today’s medicines. T to mark taken with confirmation. S to mark skipped. Z to snooze. H for help.',
+    'voice_read_template': 'Time to take {medicine}, {dosage}, {instruction}.',
+    'voice_taken_template': '{medicine} marked as taken.',
+    'voice_skipped_template': '{medicine} marked as skipped.',
+    'voice_snoozed_template': '{medicine} snoozed.',
+    'voice_confirm_taken': 'Mark {medicine} as taken? Say yes or no.',
+})
+TRANSLATIONS['ml'].update({
+    'voice_assistant_ready': 'ശബ്ദ സഹായി തയ്യാറാണ്. സഹായത്തിന് പറയുകയോ ഒരു കീ അമർത്തുകയോ ചെയ്യുക.',
+    'voice_assistant_help': 'കുറുക്കുവഴികൾ. അടുത്ത മരുന്നിന് എൻ അമർത്തുക. ഇന്നത്തെ മരുന്നുകൾ വായിക്കാൻ ആർ അമർത്തുക. എടുത്തതായി രേഖപ്പെടുത്താൻ ടി അമർത്തുക; സ്ഥിരീകരണം ആവശ്യമാണ്. ഒഴിവാക്കിയതായി രേഖപ്പെടുത്താൻ എസ് അമർത്തുക. മാറ്റിവയ്ക്കാൻ ഇസഡ് അമർത്തുക. സഹായത്തിന് എച്ച് അമർത്തുക.',
+    'voice_read_template': '{medicine} എന്ന മരുന്ന് കഴിക്കേണ്ട സമയമായി. അളവ് {dosage}. {instruction}.',
+    'voice_taken_template': '{medicine} കഴിച്ചതായി രേഖപ്പെടുത്തി.',
+    'voice_skipped_template': '{medicine} ഒഴിവാക്കിയതായി രേഖപ്പെടുത്തി.',
+    'voice_snoozed_template': '{medicine} പത്ത് മിനിറ്റ് മാറ്റിവച്ചു.',
+    'voice_confirm_taken': '{medicine} എടുത്തതായി രേഖപ്പെടുത്തണോ? അതെ അല്ലെങ്കിൽ ഇല്ല എന്ന് പറയുക.',
+})
 
 
 def get_translator(lang: str = 'en'):

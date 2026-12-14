@@ -30,6 +30,7 @@
         <a class="nav-link {% if request.resolver_match.url_name == 'medicines_index' or request.resolver_match.url_name == 'medicines_add' or request.resolver_match.url_name == 'medicines_edit' or request.resolver_match.url_name == 'medicines_schedule' %}active{% endif %}" href="{% url 'medicines_index' %}">
             <i class="bi bi-capsule" aria-hidden="true"></i><span>{{ t.nav_medicines }}</span>
         </a>
+        <a class="nav-link {% if request.resolver_match.url_name == 'check_medicine' %}active{% endif %}" href="{% url 'check_medicine' %}"><i class="bi bi-upc-scan" aria-hidden="true"></i><span>Check my medicine</span></a>
         <a class="nav-link {% if request.resolver_match.url_name == 'reminders_index' %}active{% endif %}" href="{% url 'reminders_index' %}">
             <i class="bi bi-alarm" aria-hidden="true"></i><span>{{ t.nav_reminders }}</span>
         </a>
@@ -48,6 +49,7 @@
         <a class="nav-link {% if request.resolver_match.url_name == 'settings' %}active{% endif %}" href="{% url 'settings' %}">
             <i class="bi bi-gear" aria-hidden="true"></i><span>{{ t.nav_settings }}</span>
         </a>
+        <a class="nav-link {% if request.resolver_match.url_name == 'voice_assistant' %}active{% endif %}" href="{% url 'voice_assistant' %}"><i class="bi bi-mic" aria-hidden="true"></i><span>Voice assistant</span></a>
     </nav>
 </aside>
 <div class="app-main">
@@ -137,6 +139,14 @@
             data-label-snooze="{{ t.snooze }}"
             data-label-reminder-title="{{ t.reminder_title }}"
             data-label-reminder-body="{{ t.due_notification_body }}"
+            data-voice-read-template="{{ t.voice_read_template }}"
+            data-voice-taken-template="{{ t.voice_taken_template }}"
+            data-voice-skipped-template="{{ t.voice_skipped_template }}"
+            data-voice-snoozed-template="{{ t.voice_snoozed_template }}"
+            data-voice-no-ml="Malayalam voice is not available. Install a Malayalam text-to-speech voice in your device accessibility or text-to-speech settings, then reload this page."
+            data-voice-language="{{ voice_language }}"
+            data-label-ml-voice-missing="Malayalam voice is not installed. Add a Malayalam speech voice in your device or browser language settings, then reload this page."
+            data-label-voice-enabled="Turn on voice"
             data-food-before="{{ t.before_food }}"
             data-food-after="{{ t.after_food }}"
             data-food-with="{{ t.with_food }}"
@@ -184,6 +194,7 @@
             <a class="nav-link" href="{% url 'caregivers_index' %}"><i class="bi bi-people" aria-hidden="true"></i>{{ t.nav_caregivers }}</a>
             <a class="nav-link" href="{% url 'automatic_reminders' %}"><i class="bi bi-chat-dots" aria-hidden="true"></i>{{ t.nav_sms_reminders }}</a>
             <a class="nav-link" href="{% url 'settings' %}"><i class="bi bi-gear" aria-hidden="true"></i>{{ t.nav_settings }}</a>
+            <a class="nav-link" href="{% url 'voice_assistant' %}"><i class="bi bi-mic" aria-hidden="true"></i>Voice assistant</a>
         </nav>
     </div>
 </div>

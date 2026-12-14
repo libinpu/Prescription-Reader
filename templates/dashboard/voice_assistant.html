@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}Voice assistant - {{ t.app_name }}{% endblock %}
+{% block content %}
+<header class="mb-4"><h1>Voice assistant</h1><p class="text-secondary">Use spoken commands or keyboard shortcuts to review and respond to today’s doses.</p></header>
+<section class="card-clean p-4 mb-4" id="voiceAssistant" data-language="{{ voice_language }}" data-ready="{{ t.voice_assistant_ready }}" data-help="{{ t.voice_assistant_help }}" data-read-template="{{ t.voice_read_template }}" data-taken-template="{{ t.voice_taken_template }}" data-skipped-template="{{ t.voice_skipped_template }}" data-snoozed-template="{{ t.voice_snoozed_template }}" data-confirm-ask="{{ t.voice_confirm_taken }}">
+    <p id="assistantAnnouncement" role="status" aria-live="polite">{{ t.voice_assistant_ready }}</p>
+    <div class="d-flex flex-wrap gap-2 mb-3">
+        <button type="button" class="btn btn-primary-teal btn-elder-lg" id="startRecognition">Start voice commands</button>
+        <button type="button" class="btn btn-outline-primary btn-elder-lg" data-command="next">Next medicine</button>
+        <button type="button" class="btn btn-outline-primary btn-elder-lg" data-command="read">Read today’s medicines</button>
+        <button type="button" class="btn btn-outline-primary btn-elder-lg" data-command="taken">Mark taken</button>
+        <button type="button" class="btn btn-outline-primary btn-elder-lg" data-command="skipped">Skipped</button>
+        <button type="button" class="btn btn-outline-primary btn-elder-lg" data-command="snooze">Snooze</button>
+        <button type="button" class="btn btn-outline-secondary btn-elder-lg" data-command="help">Help</button>
+    </div>
+    <p id="recognitionSupport" class="text-secondary mb-0"></p>
+</section>
+<section class="card-clean p-4 mb-4" id="takenConfirmation" hidden role="alertdialog" aria-labelledby="takenConfirmationTitle" aria-describedby="takenConfirmationText">
+    <h2 class="h4" id="takenConfirmationTitle">Confirm this action</h2>
+    <p id="takenConfirmationText"></p>
+    <button type="button" class="btn btn-success btn-elder-lg" id="confirmTaken">Yes, mark taken</button>
+    <button type="button" class="btn btn-outline-secondary btn-elder-lg" id="cancelTaken">No</button>
+</section>
+<section aria-labelledby="todayMedicineHeading"><h2 id="todayMedicineHeading">Today’s medicines</h2>
+{% if assistant_doses %}<div class="d-grid gap-3">{% for dose in assistant_doses %}<article class="card-clean p-3 assistant-dose" data-dose-id="{{ dose.id }}" data-dose-name="{{ dose.medicine.medicine_name|escape }}" data-dose-dosage="{{ dose.medicine.dosage|escape }}" data-dose-time="{{ dose.scheduled_time }}" data-dose-instruction="{% if dose.medicine.food_instruction == 'before_food' %}{{ t.before_food|escape }}{% elif dose.medicine.food_instruction == 'after_food' %}{{ t.after_food|escape }}{% elif dose.medicine.food_instruction == 'with_food' %}{{ t.with_food|escape }}{% else %}{{ t.any_time|escape }}{% endif %}"><h3 class="h5">{{ dose.medicine.medicine_name }} · {{ dose.medicine.dosage }}</h3><p>{{ dose.scheduled_time }} · {{ dose.medicine.get_food_instruction_display }}</p><div class="d-flex flex-wrap gap-2"><button type="button" class="btn btn-success" data-dose-action="taken">Mark taken</button><button type="button" class="btn btn-outline-secondary" data-dose-action="skipped">Skipped</button><button type="button" class="btn btn-outline-secondary" data-dose-action="snooze">Snooze</button></div><form method="post" action="{% url 'confirm_dose' dose.id %}" data-taken-form hidden>{% csrf_token %}<input type="hidden" name="action" value="taken"><button type="submit">Confirm taken</button></form><form method="post" action="{% url 'confirm_dose' dose.id %}" data-skip-form hidden>{% csrf_token %}<input type="hidden" name="action" value="not_taken"><button type="submit">Confirm skipped</button></form><form method="post" action="{% url 'snooze_dose' dose.id %}" data-snooze-form hidden>{% csrf_token %}<button type="submit">Confirm snooze</button></form></article>{% endfor %}</div>{% else %}<p>No pending medicines today.</p>{% endif %}</section>
+<section class="card-clean p-4 mt-4"><h2 class="h4">Shortcuts</h2><ul><li>N: next medicine</li><li>R: read today’s medicines</li><li>T: mark taken. This always asks for confirmation.</li><li>S: skipped</li><li>Z: snooze</li><li>H: show help</li><li>Y or N: confirm or cancel a pending Taken action</li></ul><p class="mb-0">Speech recognition uses Chrome, an internet connection, and microphone permission. If unavailable, use the buttons or keyboard shortcuts.</p></section>
+{% endblock %}
+{% block scripts %}<script src="/static/js/voice_assistant.js"></script>{% endblock %}

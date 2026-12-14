@@ -14,30 +14,132 @@
         submittedDoseForms.add(form);
     }, true);
 
-    function speakReminder(medicineName, dosage, lang) {
+    function announceText(text) {
+        const target = document.getElementById('voiceLiveStatus') || document.getElementById('assistantAnnouncement');
+        if (target) target.textContent = text;
+    }
+
+    function waitForVoice(language) {
+        if (!('speechSynthesis' in window)) return Promise.resolve(null);
+        return new Promise(resolve => {
+            let settled = false;
+            const finish = () => {
+                if (settled) return;
+                const prefix = language === 'ml' ? 'ml' : 'en';
+                const voice = window.speechSynthesis.getVoices().find(item => item.lang && item.lang.toLowerCase().startsWith(prefix));
+                if (voice || language !== 'ml') {
+                    settled = true;
+                    window.speechSynthesis.removeEventListener('voiceschanged', finish);
+                    clearTimeout(timeout);
+                    resolve(voice || null);
+                }
+            };
+            const timeout = setTimeout(() => {
+                settled = true;
+                window.speechSynthesis.removeEventListener('voiceschanged', finish);
+                const prefix = language === 'ml' ? 'ml' : 'en';
+                resolve(window.speechSynthesis.getVoices().find(item => item.lang && item.lang.toLowerCase().startsWith(prefix)) || null);
+            }, 1600);
+            window.speechSynthesis.addEventListener('voiceschanged', finish);
+            window.speechSynthesis.getVoices();
+        });
+    }
+
+    function fillVoiceTemplate(template, values) {
+        return Object.entries(values).reduce((text, [key, value]) => text.replaceAll(`{${key}}`, value || ''), template || '');
+    }
+
+    async function speakEnglishFallback(message) {
         if (!('speechSynthesis' in window)) return;
-        window.speechSynthesis.cancel();
-
-        const text = lang === 'ml'
-            ? `മരുന്ന് കഴിക്കേണ്ട സമയമായി. ദയവായി ${medicineName}, ${dosage} കഴിക്കുക.`
-            : `Time to take your medicine. Please take ${medicineName}, ${dosage}.`;
-
-        const utterance = new SpeechSynthesisUtterance(text);
-        const voices = window.speechSynthesis.getVoices();
-        if (lang === 'ml') {
-            const mlVoice = voices.find(v => v.lang && v.lang.toLowerCase().startsWith('ml'));
-            if (mlVoice) {
-                utterance.voice = mlVoice;
-                utterance.lang = mlVoice.lang;
-            } else {
-                utterance.lang = 'en-IN';
-                utterance.text = `Time to take your medicine. Please take ${medicineName}, ${dosage}.`;
-            }
-        } else {
-            utterance.lang = 'en-US';
-        }
-        utterance.rate = 0.9;
+        const voice = await waitForVoice('en');
+        const utterance = new SpeechSynthesisUtterance(message);
+        utterance.lang = 'en-IN';
+        if (voice) utterance.voice = voice;
         window.speechSynthesis.speak(utterance);
+    }
+
+    async function speakReminder(medicineName, dosage, lang, instruction = '') {
+        const config = document.getElementById('live-reminder-container');
+        const selected = config?.dataset.voiceLanguage || 'off';
+        if (selected === 'off' || !('speechSynthesis' in window) || !window.sessionStorage.getItem('voice-enabled')) return;
+        const voice = await waitForVoice(selected);
+        if (selected === 'ml' && !voice) {
+            const message = config.dataset.voiceNoMl || 'Malayalam voice is not available. Install a Malayalam text-to-speech voice in device accessibility or text-to-speech settings, then reload this page.';
+            announceText(message);
+            speakEnglishFallback(message);
+            return;
+        }
+        const template = config.dataset.voiceReadTemplate || config.dataset.labelReminderBody || 'Time to take {medicine}, {dosage}, {instruction}.';
+        const text = fillVoiceTemplate(template, { medicine: medicineName, dosage, instruction });
+        const utterance = new SpeechSynthesisUtterance(text);
+        utterance.lang = selected === 'ml' ? 'ml-IN' : 'en-IN';
+        if (voice) utterance.voice = voice;
+        utterance.rate = 0.9;
+        window.speechSynthesis.cancel();
+        window.speechSynthesis.speak(utterance);
+    }
+
+    window.turnOnVoice = async function () {
+        const config = document.getElementById('live-reminder-container');
+        if (!('speechSynthesis' in window)) { announceText('Speech synthesis is not available in this browser.'); return; }
+        const lang = config?.dataset.voiceLanguage || 'off';
+        if (lang === 'off') { announceText('Choose English or Malayalam voice in Settings first.'); return; }
+        const voice = await waitForVoice(lang);
+        if (lang === 'ml' && !voice) {
+            const message = config.dataset.voiceNoMl || 'Malayalam voice is not available. Install a Malayalam text-to-speech voice in device accessibility or text-to-speech settings, then reload this page.';
+            announceText(message);
+            speakEnglishFallback(message);
+            return;
+        }
+        window.sessionStorage.setItem('voice-enabled', '1');
+        const text = lang === 'ml' ? 'ശബ്ദ അറിയിപ്പുകൾ പ്രവർത്തനക്ഷമമാക്കി.' : 'Voice reminders are on.';
+        const utterance = new SpeechSynthesisUtterance(text);
+        utterance.lang = lang === 'ml' ? 'ml-IN' : 'en-IN';
+        if (voice) utterance.voice = voice;
+        window.speechSynthesis.speak(utterance);
+        announceText(text);
+    };
+
+    window.readDoseAloud = function (button) {
+        window.sessionStorage.setItem('voice-enabled', '1');
+        const config = document.getElementById('live-reminder-container');
+        const selected = config?.dataset.voiceLanguage || 'en';
+        speakReminder(button.dataset.medicine, button.dataset.dosage, selected, `${button.dataset.time}. ${button.dataset.instruction}`);
+    };
+
+    window.readTodaysMedicines = function () {
+        window.sessionStorage.setItem('voice-enabled', '1');
+        const rows = [...document.querySelectorAll('.dashboard-dose-row')];
+        rows.forEach((row, index) => {
+            const button = row.querySelector('[data-medicine]');
+            if (button) setTimeout(() => readDoseAloud(button), index * 4500);
+        });
+    };
+    function announceActionConfirmation() {
+        const flash = document.querySelector('main .alert-success, main .alert-warning, main .alert-info');
+        if (!flash) return;
+        const match = flash.textContent.match(/(?:Marked|Snoozed)\s+(.+?)(?:\s+as\s+(?:TAKEN|SKIPPED)|\s+for\s+10 minutes)/i);
+        if (!match) return;
+        const action = /Snoozed/i.test(flash.textContent) ? 'snoozed' : /SKIPPED/i.test(flash.textContent) ? 'skipped' : 'taken';
+        const sentence = `${match[1]} marked as ${action}.`;
+        announceText(sentence);
+        const config = document.getElementById('live-reminder-container');
+        if (config?.dataset.voiceLanguage !== 'off' && window.sessionStorage.getItem('voice-enabled') && 'speechSynthesis' in window) {
+            const template = action === 'taken' ? config.dataset.voiceTakenTemplate : action === 'skipped' ? config.dataset.voiceSkippedTemplate : config.dataset.voiceSnoozedTemplate;
+            const spoken = fillVoiceTemplate(template, { medicine: match[1] });
+            waitForVoice(config.dataset.voiceLanguage).then(voice => {
+                if (config.dataset.voiceLanguage === 'ml' && !voice) {
+                    const message = config.dataset.voiceNoMl;
+                    announceText(message);
+                    speakEnglishFallback(message);
+                    return;
+                }
+                const utterance = new SpeechSynthesisUtterance(spoken);
+                utterance.lang = config.dataset.voiceLanguage === 'ml' ? 'ml-IN' : 'en-IN';
+                if (voice) utterance.voice = voice;
+                window.speechSynthesis.speak(utterance);
+            });
+        }
     }
 
     function showBrowserNotification(medicineName, dosage, scheduledTime, labels, bodyOverride) {
@@ -113,7 +215,7 @@
             if (!shownDoseIds.has(dose.id)) {
                 shownDoseIds.add(dose.id);
                 showBrowserNotification(dose.medicine_name, dose.dosage, dose.scheduled_time, labels);
-                speakReminder(dose.medicine_name, dose.dosage, lang);
+                speakReminder(dose.medicine_name, dose.dosage, lang, labels.foodInstructions[dose.food_instruction] || '');
             }
         });
     }
@@ -178,6 +280,7 @@
     };
 
     document.addEventListener('DOMContentLoaded', function () {
+        announceActionConfirmation();
         pollDueReminders();
         setInterval(pollDueReminders, 30000);
     });

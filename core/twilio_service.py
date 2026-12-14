@@ -129,6 +129,20 @@ def send_message(channel, phone_number, body, content_variables=None):
     )
 
 
+def fetch_message_status(message_sid):
+    if not settings.TWILIO_ACCOUNT_SID or not settings.TWILIO_AUTH_TOKEN:
+        raise TwilioDeliveryError('Twilio credentials are not configured.', code='configuration')
+    from twilio.base.exceptions import TwilioException, TwilioRestException
+    from twilio.rest import Client
+    try:
+        message = Client(settings.TWILIO_ACCOUNT_SID, settings.TWILIO_AUTH_TOKEN).messages(message_sid).fetch()
+    except TwilioRestException as exc:
+        raise _safe_twilio_error(exc) from exc
+    except TwilioException as exc:
+        raise TwilioDeliveryError('Twilio could not confirm delivery status.', code='transport', unknown=True) from exc
+    return TwilioMessageResult(sid=message.sid, status=message.status or 'unknown', error_code=str(getattr(message, 'error_code', '') or ''))
+
+
 def _verify_service():
     account_sid = settings.TWILIO_ACCOUNT_SID
     auth_token = settings.TWILIO_AUTH_TOKEN

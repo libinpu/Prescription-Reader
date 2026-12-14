@@ -343,12 +343,14 @@ class Notification(models.Model):
 
 
 class UserSettings(models.Model):
+    VOICE_CHOICES = [('off', 'Off'), ('en', 'English'), ('ml', 'Malayalam')]
     user = models.OneToOneField(User, on_delete=models.CASCADE, related_name='settings')
     language = models.CharField(max_length=10, default='en')
     notify_caregiver_on_taken = models.BooleanField(default=False)
     notify_caregiver_on_not_taken = models.BooleanField(default=True)
     notify_caregiver_on_missed = models.BooleanField(default=False)
     voice_reminders_enabled = models.BooleanField(default=True)
+    voice_language = models.CharField(max_length=3, choices=VOICE_CHOICES, default='off')
     browser_notifications_enabled = models.BooleanField(default=True)
     reminder_grace_period = models.IntegerField(default=30)
 
@@ -423,6 +425,7 @@ class NotificationPreferences(models.Model):
     phone_number = models.CharField(max_length=16, blank=True, default='')
     phone_verified_at = models.DateTimeField(null=True, blank=True)
     sms_enabled = models.BooleanField(default=False)
+    include_medicine_name_in_sms = models.BooleanField(default=False)
     sms_consent_at = models.DateTimeField(null=True, blank=True)
     sms_revoked_at = models.DateTimeField(null=True, blank=True)
     whatsapp_enabled = models.BooleanField(default=False)

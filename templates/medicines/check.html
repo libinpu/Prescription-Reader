@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Check my medicine - {{ t.app_name }}{% endblock %}
+{% block content %}
+<header class="mb-4"><h1>Check my medicine</h1><p class="text-secondary">Read the printed words on a medicine strip or box and compare them with your active medicine list.</p></header>
+<section class="card-clean p-4 mb-4">
+    <p> This tool reads printed text only. It does not identify pills by appearance and does not tell you whether a medicine is safe to take.</p>
+    <form method="post" enctype="multipart/form-data" id="medicineCheckForm">
+        {% csrf_token %}
+        <label for="medicinePhoto" class="form-label fw-semibold">Take or choose a clear photo of the medicine strip or box</label>
+        <input class="form-control" id="medicinePhoto" name="medicine_photo" type="file" accept="image/*" capture="environment" required aria-describedby="medicinePhotoHelp">
+        <div id="medicinePhotoHelp" class="form-text">Keep the printed name, strength, and expiry date in focus. Your photo is processed temporarily and is not saved.</div>
+        <button type="submit" class="btn btn-primary-teal btn-elder-lg mt-3">Check printed text</button>
+    </form>
+</section>
+{% if result %}
+<section class="card-clean p-4" aria-labelledby="checkResultHeading">
+    <h2 id="checkResultHeading" class="h4">Result</h2>
+    <div id="medicineCheckResult" role="status" aria-live="polite" data-result="{{ result|escape }}" data-language="{{ voice_language }}">{{ result }}</div>
+    {% if extracted_text %}<details class="mt-3"><summary>Text read from the package</summary><pre class="mt-2 text-wrap">{{ extracted_text }}</pre></details>{% endif %}
+    <button type="button" class="btn btn-outline-primary btn-elder-lg mt-3" onclick="document.getElementById('medicineCheckForm').reset(); document.getElementById('medicinePhoto').focus();">Take another photo</button>
+</section>
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+  const result = document.getElementById('medicineCheckResult');
+  if (!result || !('speechSynthesis' in window)) return;
+  const language = result.dataset.language;
+  if (language === 'off') return;
+  const speakResult = function () {
+    const utterance = new SpeechSynthesisUtterance(result.dataset.result);
+    if (language === 'ml') {
+      const voice = speechSynthesis.getVoices().find(item => item.lang && item.lang.toLowerCase().startsWith('ml'));
+      if (!voice) { result.textContent += ' Malayalam voice is not installed. Add a Malayalam speech voice in your device settings.'; return; }
+      utterance.voice = voice;
+      utterance.lang = 'ml-IN';
+    } else utterance.lang = 'en-IN';
+    speechSynthesis.speak(utterance);
+  };
+  speakResult();
+});
+</script>
+{% endif %}
+{% endblock %}

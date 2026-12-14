@@ -47,7 +47,7 @@ from core.reminder_services import (
 )
 from core.dose_actions import confirm_dose_action
 from core.scheduler import ensure_daily_dose_records, process_due_reminders as process_missed_doses
-from core.time_utils import india_now, india_now_naive, india_today
+from core.time_utils import INDIA_TIME_ZONE, india_now, india_now_naive, india_today
 from core.twilio_service import (
     TwilioDeliveryError,
     TwilioMessageResult,
@@ -59,6 +59,80 @@ from core.twilio_service import (
 
 
 class MediCareDjangoTests(TestCase):
+    def test_voice_setting_accepts_and_saves_each_supported_value(self):
+        self._register('Voice User', 'voice-user@example.com', '9876543291', 'secret123')
+        self._login('voice-user@example.com', 'secret123')
+        user = User.objects.get(email='voice-user@example.com')
+        for language in ('off', 'en', 'ml'):
+            with self.subTest(voice_language=language):
+                response = self.client.post(reverse('settings'), {
+                    'language': 'en',
+                    'voice_language': language,
+                    'reminder_grace_period': '30',
+                })
+                self.assertEqual(response.status_code, 302)
+                self.assertEqual(UserSettings.objects.get(user=user).voice_language, language)
+
+    def test_settings_page_shows_voice_option_and_dashboard_voice_controls(self):
+        self._register('Voice UI User', 'voice-ui@example.com', '9876543292', 'secret123')
+        self._login('voice-ui@example.com', 'secret123')
+
+        settings_page = self.client.get(reverse('settings'))
+        self.assertContains(settings_page, 'Voice reminders')
+        self.assertContains(settings_page, 'name="voice_language"')
+        self.assertContains(settings_page, 'English')
+        self.assertContains(settings_page, 'Malayalam')
+        self.assertContains(settings_page, 'Off')
+
+        user = User.objects.get(email='voice-ui@example.com')
+        medicine = Medicine.objects.create(
+            user=user, medicine_name='Voice Test medicine', dosage='10 mg',
+            frequency='Daily', start_date=india_today(),
+        )
+        MedicineSchedule.objects.create(medicine=medicine, period_label='morning', scheduled_time='08:00')
+        dashboard = self.client.get(reverse('dashboard'))
+        self.assertContains(dashboard, 'Turn on voice')
+        self.assertContains(dashboard, 'onclick="readTodaysMedicines()"')
+        self.assertContains(dashboard, 'Read aloud')
+        self.assertContains(dashboard, 'id="voiceLiveStatus"')
+        self.assertContains(dashboard, 'aria-live="polite"')
+
+    def test_voice_setting_update_only_changes_logged_in_user(self):
+        self._register('Voice Owner', 'voice-owner@example.com', '9876543293', 'secret123')
+        self._register('Other Owner', 'other-owner@example.com', '9876543294', 'secret123')
+        first = User.objects.get(email='voice-owner@example.com')
+        second = User.objects.get(email='other-owner@example.com')
+        UserSettings.objects.update_or_create(user=first, defaults={'voice_language': 'en'})
+        UserSettings.objects.update_or_create(user=second, defaults={'voice_language': 'ml'})
+
+        self._login('voice-owner@example.com', 'secret123')
+        response = self.client.post(reverse('settings'), {
+            'language': 'en', 'voice_language': 'off', 'reminder_grace_period': '30',
+        })
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(UserSettings.objects.get(user=first).voice_language, 'off')
+        self.assertEqual(UserSettings.objects.get(user=second).voice_language, 'ml')
+
+    def test_voice_assistant_page_has_safe_confirmation_and_keyboard_controls(self):
+        self._register('Assistant User', 'assistant@example.com', '9876543295', 'secret123')
+        self._login('assistant@example.com', 'secret123')
+        user = User.objects.get(email='assistant@example.com')
+        medicine = Medicine.objects.create(
+            user=user, medicine_name='Betaloc', dosage='100 mg',
+            frequency='Daily', start_date=india_today(),
+        )
+        MedicineSchedule.objects.create(medicine=medicine, scheduled_time='08:00')
+
+        page = self.client.get(reverse('voice_assistant'))
+
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, 'Voice assistant ready')
+        self.assertContains(page, 'aria-live="polite"')
+        self.assertContains(page, 'data-confirm-ask=')
+        self.assertContains(page, 'T: mark taken. This always asks for confirmation.')
+        self.assertContains(page, 'Chrome, an internet connection')
+
     def test_public_pages_render_page_content(self):
         public_page_text = {
             'landing': 'എല്ലാവർക്കും പ്രാപ്യമായ ആരോഗ്യ സാങ്കേതികവിദ്യ',
@@ -477,6 +551,44 @@ class MedicineArchiveAndDoseActionTests(TestCase):
         )
         ensure_daily_dose_records(self.user.id, self.today)
         self.dose = DoseRecord.objects.get(user=self.user, scheduled_date=self.today)
+
+    def _post_medicine_check(self, recognized_text):
+        medicine = Medicine.objects.create(
+            user=self.user, medicine_name='Betaloc', dosage='100 mg',
+            frequency='Daily', start_date=self.today,
+        )
+        MedicineSchedule.objects.create(medicine=medicine, period_label='morning', scheduled_time='08:00')
+        image_bytes = io.BytesIO()
+        Image.new('RGB', (40, 30), color='white').save(image_bytes, format='PNG')
+        photo = SimpleUploadedFile('strip.png', image_bytes.getvalue(), content_type='image/png')
+        with patch('core.ocr_service.extract_text_from_image', return_value={
+            'success': bool(recognized_text), 'text': recognized_text,
+            'tesseract_text': recognized_text,
+        }):
+            return self.client.post(reverse('check_medicine'), {'medicine_photo': photo})
+
+    def test_medicine_check_exact_name_and_strength_matches_active_medicine(self):
+        response = self._post_medicine_check('Betaloc 100 mg EXP 12/2030')
+        self.assertContains(response, 'Match: Betaloc, 100 milligrams')
+        self.assertIn("Scheduled at 8 o'clock", response.context['result'])
+        self.assertContains(response, 'Please confirm with your pharmacist or doctor if unsure.')
+
+    def test_medicine_check_different_strength_is_possible_match(self):
+        response = self._post_medicine_check('Betaloc 50 mg')
+        self.assertContains(response, 'Possible match: Betaloc')
+        self.assertContains(response, 'Please check the strength.')
+
+    def test_medicine_check_not_in_list(self):
+        response = self._post_medicine_check('Aspirin 100 mg')
+        self.assertContains(response, 'Not in your list.')
+
+    def test_medicine_check_unreadable_image(self):
+        response = self._post_medicine_check('')
+        self.assertContains(response, 'I could not read it clearly.')
+
+    def test_medicine_check_warns_for_expired_printed_expiry(self):
+        response = self._post_medicine_check('Betaloc 100 mg EXP 01/2020')
+        self.assertContains(response, 'Warning: the printed expiry date 01/2020 has passed.')
 
     def test_display_status_boundaries_and_india_midnight(self):
         from core.views import display_dose_status
@@ -1325,11 +1437,46 @@ class TwilioMedicineReminderTests(TestCase):
             values['whatsapp_consent_at'] = self.now.replace(tzinfo=None)
         return NotificationPreferences.objects.create(user=self.user, **values)
 
+    def test_sms_reminder_statuses_and_display_use_asia_kolkata_time(self):
+        from core.reminder_views import reminder_send_status
+
+        scheduled = self.now.replace(hour=8, minute=0, second=0, microsecond=0)
+        reminder = self._create_reminder(reminder_time=scheduled.time())
+        preferences = self._enable_channel()
+        self.assertEqual(reminder_send_status(reminder, scheduled - timedelta(minutes=1), preferences), 'Sends at 08:00')
+        self.assertEqual(reminder_send_status(reminder, scheduled + timedelta(minutes=6), preferences), 'Missed the 5-minute window')
+        self.assertEqual(reminder_send_status(reminder, scheduled + timedelta(minutes=6), preferences, 'sent', scheduled.replace(tzinfo=None)), 'Sent')
+        preferences.sms_enabled = False
+        preferences.sms_consent_at = None
+        self.assertEqual(reminder_send_status(reminder, scheduled - timedelta(minutes=1), preferences), 'Not sent: no consent')
+        preferences.phone_verified_at = None
+        self.assertEqual(reminder_send_status(reminder, scheduled - timedelta(minutes=1), preferences), 'Not sent: number not verified')
+
+        page = self.client.get(reverse('automatic_reminders'))
+        self.assertContains(page, 'Current server time (Asia/Kolkata)')
+        self.assertEqual(page.context['server_now'].utcoffset(), INDIA_TIME_ZONE.utcoffset(self.now))
+
+    @override_settings(TWILIO_TEST_MODE=False)
+    def test_sms_due_window_includes_previous_date_after_india_midnight_once(self):
+        reminder_date = date(2026, 12, 13)
+        run_at = datetime(2026, 12, 14, 0, 2, tzinfo=INDIA_TIME_ZONE)
+        reminder = self._create_reminder(start_date=reminder_date, reminder_time=datetime(2026, 12, 13, 23, 58).time())
+        self._enable_channel()
+        with patch('core.reminder_services.send_message', return_value=TwilioMessageResult(sid='SM' + 'm' * 32, status='queued')) as sender:
+            first = process_due_reminders(now=run_at)
+            second = process_due_reminders(now=run_at)
+        self.assertEqual(first['due'], 1)
+        self.assertEqual(first['sent'], 1)
+        self.assertEqual(second['duplicate'], 1)
+        self.assertEqual(sender.call_count, 1)
+        log = ReminderNotificationLog.objects.get(reminder=reminder)
+        self.assertEqual(log.occurrence_at.date(), reminder_date)
+
     @override_settings(TWILIO_TEST_MODE=False)
     def test_test_sms_sends_exact_message_and_is_rate_limited(self):
         self._enable_channel()
         endpoint = reverse('test_medicine_reminder_sms')
-        body = "Medicine reminder: It's time to take your medicine. (Test)"
+        body = 'Medicine reminder. It is time for your medicine. Please open Prescription Reader.'
         page = self.client.get(reverse('automatic_reminders'))
         self.assertEqual(page.status_code, 200)
         self.assertContains(page, 'Send test SMS')
@@ -1439,7 +1586,7 @@ class TwilioMedicineReminderTests(TestCase):
         self.user.language = 'ml'
         self.user.save(update_fields=['language'])
         self._enable_channel()
-        body = 'മരുന്ന് കഴിക്കാൻ സമയമായി. (ടെസ്റ്റ്)'
+        body = 'മരുന്ന് ഓർമ്മപ്പെടുത്തൽ. മരുന്ന് കഴിക്കേണ്ട സമയമായി. ദയവായി Prescription Reader തുറക്കുക.'
         with patch(
             'core.reminder_views.send_message',
             return_value=TwilioMessageResult(sid='SM' + 'g' * 32, status='queued'),

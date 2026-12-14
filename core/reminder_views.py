@@ -32,10 +32,12 @@ from core.reminder_services import (
 )
 from core.translations import TRANSLATIONS
 from core.time_utils import india_now, india_now_naive
+from core.reminder_services import DELIVERY_GRACE
 from core.twilio_service import (
     TwilioDeliveryError,
     send_message,
     validate_twilio_signature,
+    fetch_message_status,
 )
 
 
@@ -56,6 +58,29 @@ def _next_occurrence(reminder, now, max_days=7):
     return None
 
 
+def reminder_send_status(reminder, now, preferences, latest_status='', latest_occurrence=None, latest_error=''):
+    """Human readable status for the next/local occurrence in Asia/Kolkata."""
+    now_local = now.astimezone(india_now().tzinfo).replace(tzinfo=None) if now.tzinfo else now
+    occurrence = datetime.combine(now_local.date(), reminder.reminder_time)
+    occurs_today = _reminder_matches_date(reminder, now_local.date())
+    if occurs_today and latest_occurrence == occurrence:
+        if latest_status in {'sent', 'delivered'}:
+            return 'Sent'
+        if latest_status == 'skipped':
+            if not preferences or not preferences.phone_verified_at:
+                return 'Not sent: number not verified'
+            return 'Not sent: no consent'
+        if latest_status in {'failed', 'unknown'}:
+            return f'Not sent: delivery {latest_status}'
+    if not preferences or not preferences.phone_verified_at:
+        return 'Not sent: number not verified'
+    if not preferences.sms_enabled or not preferences.sms_consent_at:
+        return 'Not sent: no consent'
+    if occurs_today and occurrence <= now_local and now_local - occurrence > DELIVERY_GRACE:
+        return 'Missed the 5-minute window'
+    return f'Sends at {reminder.reminder_time.strftime("%H:%M")}'
+
+
 @login_required
 def reminder_dashboard(request):
     now = india_now()
@@ -70,6 +95,7 @@ def reminder_dashboard(request):
         .annotate(
             last_sms_at=Subquery(latest_sms_log.values('attempted_at')[:1]),
             last_sms_status=Subquery(latest_sms_log.values('status')[:1]),
+            last_sms_occurrence_at=Subquery(latest_sms_log.values('occurrence_at')[:1]),
         )
         .order_by('reminder_time', 'medicine_name')
     )
@@ -84,6 +110,7 @@ def reminder_dashboard(request):
     upcoming = []
     reminder_rows = []
     status_labels = dict(ReminderNotificationLog.STATUS_CHOICES)
+    preferences, _ = NotificationPreferences.objects.get_or_create(user=request.user)
     for reminder in reminders:
         linked_medicine_active = _linked_medicine_is_active(reminder, request.user.id)
         linked_medicine_owned = (
@@ -113,11 +140,18 @@ def reminder_dashboard(request):
                 reminder.medicine_id and not linked_medicine_owned
             ),
             'last_sms_at': reminder.last_sms_at,
+            'last_sms_occurrence_at': reminder.last_sms_occurrence_at,
+            'send_status': reminder_send_status(
+                reminder, now, preferences, reminder.last_sms_status,
+                reminder.last_sms_occurrence_at,
+            ),
             'last_sms_status': status_labels.get(
                 reminder.last_sms_status,
                 reminder.last_sms_status or '',
             ),
         })
+        reminder.send_status = reminder_rows[-1]['send_status']
+        reminder.next_send_at = occurrence
         if occurrence:
             upcoming.append((occurrence, reminder))
     upcoming.sort(key=lambda item: item[0])
@@ -127,7 +161,6 @@ def reminder_dashboard(request):
         .select_related('reminder')
         .order_by('-attempted_at', '-id')[:50]
     )
-    preferences, _ = NotificationPreferences.objects.get_or_create(user=request.user)
     return render(request, 'reminders/automatic.html', {
         'today': today,
         'todays_reminders': todays_reminders,
@@ -137,6 +170,7 @@ def reminder_dashboard(request):
         'whatsapp_logs': [log for log in logs if log.channel == 'whatsapp'],
         'notification_preferences': preferences,
         'test_mode': settings.TWILIO_TEST_MODE,
+        'server_now': now,
     })
 
 
@@ -254,6 +288,28 @@ def reminder_history(request):
 
 
 @login_required
+@require_POST
+def refresh_sms_delivery_status(request):
+    logs = ReminderNotificationLog.objects.filter(user=request.user, channel='sms').exclude(twilio_message_sid='').order_by('-attempted_at')[:50]
+    for log in logs:
+        try:
+            result = fetch_message_status(log.twilio_message_sid)
+        except TwilioDeliveryError as exc:
+            log.error_code = exc.code[:30]
+            log.error_message = str(exc)[:255]
+        else:
+            status = result.status.lower()
+            log.provider_status = status[:30]
+            log.error_code = result.error_code[:30]
+            log.status = 'delivered' if status == 'delivered' else 'failed' if status in {'undelivered', 'failed', 'canceled'} else 'sent' if status in {'queued', 'accepted', 'sending', 'sent'} else 'unknown'
+            log.error_message = 'Twilio reported that this message was not delivered.' if log.status == 'failed' else ''
+        log.updated_at = india_now_naive()
+        log.save(update_fields=['provider_status', 'error_code', 'error_message', 'status', 'updated_at'])
+    messages.success(request, 'SMS delivery statuses refreshed.')
+    return redirect('medicine_reminder_history')
+
+
+@login_required
 def reminder_add(request):
     form = MedicineReminderForm(request.POST or None, user=request.user)
     if request.method == 'POST' and form.is_valid():
@@ -333,6 +389,7 @@ def notification_preferences(request):
         'consent_form': NotificationConsentForm(initial={
             'sms_enabled': preferences.sms_enabled,
             'whatsapp_enabled': preferences.whatsapp_enabled,
+            'include_medicine_name_in_sms': preferences.include_medicine_name_in_sms,
         }),
         'test_mode': settings.TWILIO_TEST_MODE,
     }
@@ -390,6 +447,8 @@ def notification_preferences(request):
                         sms_enabled=consent_form.cleaned_data['sms_enabled'],
                         whatsapp_enabled=consent_form.cleaned_data['whatsapp_enabled'],
                     )
+                    preferences.include_medicine_name_in_sms = consent_form.cleaned_data['include_medicine_name_in_sms']
+                    preferences.save(update_fields=['include_medicine_name_in_sms', 'updated_at'])
                     context['preferences'] = preferences
                     messages.success(request, 'Notification preferences saved.')
                 except VerificationError as exc:

@@ -20,6 +20,7 @@ urlpatterns = [
     path('caregiver-dashboard/', views.caregiver_dashboard, name='caregiver_dashboard'),
     path('profile/', views.profile_view, name='profile'),
     path('settings/', views.settings_view, name='settings'),
+    path('voice-assistant/', views.voice_assistant, name='voice_assistant'),
 
     path('prescriptions/', views.prescriptions_index, name='prescriptions_index'),
     path('prescriptions/upload/', views.prescription_upload, name='prescription_upload'),
@@ -29,6 +30,7 @@ urlpatterns = [
     path('prescriptions/image/<int:rx_id>/', views.prescription_image, name='prescription_image'),
 
     path('medicines/', views.medicines_index, name='medicines_index'),
+    path('medicines/check/', views.check_medicine, name='check_medicine'),
     path('medicines/schedule/', views.medicines_schedule, name='medicines_schedule'),
     path('medicines/add/', views.medicines_add, name='medicines_add'),
     path('medicines/<int:med_id>/edit/', views.medicines_edit, name='medicines_edit'),
@@ -58,6 +60,7 @@ urlpatterns = [
         reminder_views.reminder_history,
         name='medicine_reminder_history',
     ),
+    path('medicine-reminders/history/refresh/', reminder_views.refresh_sms_delivery_status, name='refresh_sms_delivery_status'),
     path('medicine-reminders/add/', reminder_views.reminder_add, name='medicine_reminder_add'),
     path(
         'medicine-reminders/<int:reminder_id>/edit/',

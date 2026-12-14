@@ -297,6 +297,9 @@ def settings_view(request):
         request.user.save(update_fields=['language'])
         user_settings.language = lang
         user_settings.voice_reminders_enabled = 'voice_reminders_enabled' in request.POST
+        voice_language = request.POST.get('voice_language', 'off')
+        user_settings.voice_language = voice_language if voice_language in {'off', 'en', 'ml'} else 'off'
+        user_settings.voice_reminders_enabled = user_settings.voice_language != 'off'
         user_settings.browser_notifications_enabled = 'browser_notifications_enabled' in request.POST
         user_settings.notify_caregiver_on_taken = 'notify_caregiver_on_taken' in request.POST
         user_settings.notify_caregiver_on_not_taken = 'notify_caregiver_on_not_taken' in request.POST
@@ -716,6 +719,102 @@ def medicines_index(request):
         'medicines': meds,
         'show_archived': show_archived,
     })
+
+
+@login_required
+def check_medicine(request):
+    from datetime import datetime
+    from core.ocr_service import extract_text_from_image
+
+    result = None
+    extracted_text = ''
+    expiry_date = None
+    if request.method == 'POST':
+        photo = request.FILES.get('medicine_photo')
+        if not photo:
+            result = 'I could not read it clearly. Please move closer, use more light and try again.'
+        elif not photo.content_type.startswith('image/') or photo.size > 12 * 1024 * 1024:
+            result = 'I could not read it clearly. Please move closer, use more light and try again.'
+        else:
+            temporary_path = settings.TEMP_DIR / f'medicine-check-{secrets.token_hex(12)}{Path(photo.name).suffix or ".img"}'
+            try:
+                with temporary_path.open('wb') as target:
+                    for chunk in photo.chunks():
+                        target.write(chunk)
+                ocr = extract_text_from_image(str(temporary_path), settings.TESSERACT_CMD, ocr_engine='tesseract')
+                extracted_text = (ocr.get('tesseract_text') or ocr.get('text') or '').strip()
+            except Exception:
+                logger.exception('Medicine text check OCR failed.')
+                extracted_text = ''
+            finally:
+                try:
+                    temporary_path.unlink(missing_ok=True)
+                except OSError:
+                    logger.warning('Could not remove temporary medicine-check image.', exc_info=True)
+
+            if extracted_text:
+                expiry_match = re.search(r'\b(?:EXP\.?\s*)?(\d{1,2})[/-](\d{2,4})\b', extracted_text, re.IGNORECASE)
+                if expiry_match:
+                    month, year = int(expiry_match.group(1)), int(expiry_match.group(2))
+                    if year < 100:
+                        year += 2000
+                    if 1 <= month <= 12:
+                        expiry_date = date(year, month, calendar.monthrange(year, month)[1])
+                normalized_ocr = re.sub(r'[^a-z0-9]+', ' ', extracted_text.casefold())
+                active_medicines = Medicine.objects.filter(user=request.user, is_active=True, is_archived=False).prefetch_related('schedules')
+                name_matches = []
+                for medicine in active_medicines:
+                    normalized_name = re.sub(r'[^a-z0-9]+', ' ', medicine.medicine_name.casefold()).strip()
+                    if normalized_name and re.search(r'(?<![a-z0-9])' + re.escape(normalized_name) + r'(?![a-z0-9])', normalized_ocr):
+                        name_matches.append(medicine)
+                if not name_matches:
+                    result = 'Not in your list.'
+                else:
+                    ocr_strengths = re.findall(r'\b(\d+(?:\.\d+)?)\s*(mg|mcg|µg|g|ml|%)\b', extracted_text.casefold())
+                    medicine = name_matches[0]
+                    medicine_strengths = []
+                    strength_matches = False
+                    for candidate in name_matches:
+                        candidate_strengths = re.findall(r'\b(\d+(?:\.\d+)?)\s*(mg|mcg|µg|g|ml|%)\b', candidate.dosage.casefold())
+                        candidate_matches = bool(candidate_strengths and any((a, b.replace('µg', 'mcg')) in [(x, y.replace('µg', 'mcg')) for x, y in ocr_strengths] for a, b in candidate_strengths))
+                        if candidate_matches:
+                            medicine, medicine_strengths, strength_matches = candidate, candidate_strengths, True
+                            break
+                        if not medicine_strengths:
+                            medicine_strengths = candidate_strengths
+                    if medicine_strengths and not strength_matches:
+                        result = f'Possible match: {medicine.medicine_name}, {medicine.dosage}. Please check the strength.'
+                    elif not medicine_strengths:
+                        result = f'Possible match: {medicine.medicine_name}. Please check the strength.'
+                    else:
+                        schedule = medicine.schedules.filter(reminder_enabled=True).order_by('scheduled_time').first()
+                        if schedule:
+                            hour, minute = map(int, schedule.scheduled_time.split(':'))
+                            clock = f"{hour % 12 or 12} o'clock" + (' in the morning' if hour < 12 else ' in the afternoon' if hour < 17 else ' in the evening')
+                            result = f'Match: {medicine.medicine_name}, {medicine.dosage.replace("mg", "milligrams")}, is in your list. Scheduled at {clock}.'
+                        else:
+                            result = f'Match: {medicine.medicine_name}, {medicine.dosage.replace("mg", "milligrams")}, is in your list.'
+            else:
+                result = 'I could not read it clearly. Please move closer, use more light and try again.'
+    if result:
+        if expiry_date and expiry_date < india_today():
+            result += f' Warning: the printed expiry date {expiry_date.strftime("%m/%Y")} has passed.'
+        result += ' Please confirm with your pharmacist or doctor if unsure.'
+    return render(request, 'medicines/check.html', {'result': result, 'extracted_text': extracted_text, 'expiry_date': expiry_date})
+
+
+@login_required
+def voice_assistant(request):
+    if request.user.is_caregiver:
+        return redirect('caregiver_dashboard')
+    today = india_today()
+    ensure_daily_dose_records(request.user.id, today)
+    doses = list(DoseRecord.objects.filter(
+        user=request.user, scheduled_date=today, status='pending',
+        medicine__is_active=True, medicine__is_archived=False,
+    ).filter(Q(schedule__isnull=True) | Q(schedule__reminder_enabled=True))
+        .select_related('medicine').order_by('scheduled_time'))
+    return render(request, 'dashboard/voice_assistant.html', {'assistant_doses': doses, 'today': today})
 
 
 @login_required

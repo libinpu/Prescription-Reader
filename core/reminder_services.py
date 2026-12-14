@@ -42,10 +42,19 @@ class VerificationError(Exception):
 
 def format_medicine_reminder(reminder, channel):
     if channel == 'sms':
-        return (
-            'MediCare Elder: It is time for a scheduled dose. '
-            'Please take your medicine as prescribed. Reply STOP to opt out.'
-        )
+        preferences = NotificationPreferences.objects.filter(user_id=reminder.user_id).first()
+        if preferences and preferences.include_medicine_name_in_sms:
+            instruction = dict(Medicine.FOOD_CHOICES).get(reminder.instructions, 'as directed').lower()
+            dosage = reminder.dosage.replace('mg', 'milligrams').replace('ml', 'milliliters')
+            from core.models import UserSettings
+            user = User.objects.filter(pk=reminder.user_id).only('language').first()
+            if user and user.language == 'ml':
+                return f'സമയം: {reminder.medicine_name}, {dosage}, {instruction}.'
+            time = reminder.reminder_time
+            hour = time.hour % 12 or 12
+            clock = f"{hour} o'clock in the {'morning' if time.hour < 12 else 'afternoon' if time.hour < 17 else 'evening'}"
+            return f'Time to take {reminder.medicine_name}, {dosage}, {instruction}, at {clock}.'
+        return 'Medicine reminder. It is time for your medicine. Please open Prescription Reader.'
 
     instruction = dict(Medicine.FOOD_CHOICES).get(reminder.instructions, 'As directed')
     display_time = reminder.reminder_time.strftime('%I:%M %p')
@@ -281,11 +290,12 @@ def process_due_reminders(now=None, dry_run=False):
         'dry_run': 0,
     }
 
+    previous_date = today - timedelta(days=1)
     reminders = MedicineReminder.objects.filter(
         is_paused=False,
         is_deleted=False,
         start_date__lte=today,
-    ).filter(Q(end_date__isnull=True) | Q(end_date__gte=today)).filter(
+    ).filter(Q(end_date__isnull=True) | Q(end_date__gte=previous_date)).filter(
         Q(medicine__isnull=True)
         | Q(
             medicine__user_id=F('user_id'),
@@ -295,16 +305,19 @@ def process_due_reminders(now=None, dry_run=False):
     ).select_related('user', 'medicine')
 
     for reminder in reminders.iterator():
-        if reminder.frequency == 'weekdays' and today.weekday() not in reminder.weekdays:
-            continue
-        occurrence_at = datetime.combine(today, reminder.reminder_time)
-        if not earliest_due <= occurrence_at <= local_now:
-            continue
-        summary['due'] += 1
-        for channel in _channels(reminder.notification_type):
-            outcome = _deliver_channel(reminder, occurrence_at, channel, dry_run=dry_run)
-            if outcome in summary:
-                summary[outcome] += 1
+        for occurrence_date in (previous_date, today):
+            if occurrence_date < reminder.start_date or (reminder.end_date and occurrence_date > reminder.end_date):
+                continue
+            if reminder.frequency == 'weekdays' and occurrence_date.weekday() not in reminder.weekdays:
+                continue
+            occurrence_at = datetime.combine(occurrence_date, reminder.reminder_time)
+            if not earliest_due <= occurrence_at <= local_now:
+                continue
+            summary['due'] += 1
+            for channel in _channels(reminder.notification_type):
+                outcome = _deliver_channel(reminder, occurrence_at, channel, dry_run=dry_run)
+                if outcome in summary:
+                    summary[outcome] += 1
 
     return summary
 

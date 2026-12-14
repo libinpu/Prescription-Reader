@@ -56,6 +56,11 @@
                     {{ consent_form.whatsapp_enabled }}
                     <label class="form-check-label" for="{{ consent_form.whatsapp_enabled.id_for_label }}">I consent to medicine reminders by WhatsApp.</label>
                 </div>
+                <div class="form-check mb-3">
+                    {{ consent_form.include_medicine_name_in_sms }}
+                    <label class="form-check-label" for="{{ consent_form.include_medicine_name_in_sms.id_for_label }}">Include medicine name in SMS</label>
+                    <p class="form-text">SMS can appear on your phone lock screen. Leave this off for privacy.</p>
+                </div>
                 {% if not preferences.phone_verified_at %}<div class="small text-warning mb-3">Verify your number before enabling either channel.</div>{% endif %}
                 <button class="btn btn-primary-teal" type="submit">Save notification choices</button>
             </form>

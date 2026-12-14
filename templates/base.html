@@ -52,7 +52,7 @@
 </aside>
 <div class="app-main">
     <header class="app-topbar">
-        <h1 class="page-title">{{ page_title }}</h1>
+        <h1 class="page-title{% if request.resolver_match.url_name == 'dashboard' %} dashboard-topbar-title{% endif %}">{{ page_title }}</h1>
         <div class="top-actions">
             <a href="{% url 'sos_view' %}" class="btn btn-danger btn-sos">
                 <i class="bi bi-exclamation-octagon-fill" aria-hidden="true"></i><span>{{ t.sos }}</span>

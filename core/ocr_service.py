@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 import threading
 import uuid
+from django.conf import settings
 from typing import Dict, List, Optional, Tuple
 
 import cv2
@@ -241,7 +242,7 @@ def run_handwriting_ocr(image_path: str) -> Dict:
             image.thumbnail((MAX_RAPIDOCR_IMAGE_DIMENSION, MAX_RAPIDOCR_IMAGE_DIMENSION), Image.Resampling.LANCZOS)
             scale_x = original_width / image.width
             scale_y = original_height / image.height
-            with tempfile.TemporaryDirectory() as temp_dir:
+            with tempfile.TemporaryDirectory(dir=settings.TEMP_DIR) as temp_dir:
                 resized_path = os.path.join(temp_dir, 'ocr_input.png')
                 image.save(resized_path, format='PNG')
                 with _rapidocr_engine_lock:

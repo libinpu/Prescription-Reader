@@ -888,3 +888,46 @@ a {
         gap: .5rem .85rem;
     }
 }
+[hidden] {}
+.dashboard-topbar-title { display: none; }
+.dashboard-grid { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 1.5rem; align-items: start; }
+.dashboard-main, .dashboard-aside { min-width: 0; }
+.dashboard-welcome { display:flex; justify-content:space-between; align-items:center; gap:1rem; margin-bottom:1.25rem; }
+.dashboard-welcome h1 { margin:0 0 .25rem; font-size:clamp(1.65rem,2.5vw,2.25rem); font-weight:750; color:var(--text); }
+.dashboard-welcome h1 span { display:block; font-size:1rem; font-weight:500; color:var(--muted); margin-top:.25rem; }
+.dashboard-welcome p { margin:0; color:var(--muted); }
+.dashboard-eyebrow { display:block; color:var(--brand); font-size:.9rem; font-weight:700; letter-spacing:.04em; text-transform:uppercase; margin-bottom:.35rem; }
+.dashboard-header-actions { display:flex; gap:.6rem; flex-wrap:wrap; }
+.dashboard-stats { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:.85rem; margin-bottom:1.25rem; }
+.dashboard-stats .card-clean { min-height:120px; display:flex; flex-direction:column; justify-content:center; gap:.45rem; padding:1.1rem; }
+.dashboard-stats span { font-size:1rem; font-weight:650; }
+.dashboard-stats strong { font-size:2rem; line-height:1.1; }
+.dashboard-stats small { font-size:1rem; color:var(--muted); }
+.stat-stock { border-left:4px solid #0f766e; }
+.dashboard-next { display:flex; justify-content:space-between; align-items:center; gap:1rem; padding:1.35rem; margin-bottom:1.25rem; }
+.dashboard-next h2 { font-size:1.35rem; margin:0 0 .25rem; }
+.dashboard-next p { margin:0 0 .5rem; color:var(--muted); }
+.dashboard-next-icon { color:#0f766e; font-size:2.25rem; }
+.dashboard-dose-panel { padding:1.35rem; }
+.dashboard-section-title { display:flex; justify-content:space-between; align-items:center; gap:1rem; margin-bottom:.7rem; }
+.dashboard-section-title h2,.dashboard-aside h2 { font-size:1.25rem; margin:0 0 .25rem; }
+.dashboard-section-title p { color:var(--muted); margin:0; }
+.dashboard-period { padding:.65rem .8rem; margin:1rem 0 .45rem; border-left:4px solid #0f766e; background:#f0fdfa; border-radius:8px; font-size:1.05rem; }
+.dashboard-dose-list { display:grid; gap:.55rem; }
+.dashboard-dose-row { display:grid; grid-template-columns:64px minmax(0,1fr) auto; align-items:center; gap:.8rem; padding:.8rem; border:1px solid var(--line); border-radius:12px; background:var(--card); }
+.dashboard-dose-time { font-size:1rem; font-weight:700; color:#0f766e; }
+.dashboard-dose-info { display:grid; gap:.1rem; min-width:0; font-size:1rem; }
+.dashboard-dose-info strong { overflow-wrap:anywhere; }
+.dashboard-dose-info>span:not(.dose-status) { color:var(--muted); }
+.dose-status { display:inline-flex; align-items:center; gap:.35rem; width:max-content; max-width:100%; border-radius:999px; padding:.2rem .55rem; font-size:.88rem; font-weight:700; color:#164e63; background:#e0f2fe; }
+.status-taken { color:#14532d; background:#dcfce7; }.status-skipped,.status-upcoming { color:#334155; background:#e2e8f0; }.status-due_now { color:#713f12; background:#fef3c7; }.status-overdue,.status-missed { color:#7f1d1d; background:#fee2e2; }
+.dashboard-dose-actions { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:.35rem; }
+.dashboard-dose-actions form { display:inline-flex; }
+.dashboard-dose-actions .btn { min-height:44px; }
+.dashboard-grid .card-clean { background:#fff; border-radius:12px; box-shadow:0 5px 18px rgba(15,23,42,.07); }
+.dashboard-grid { font-size:17px; }
+.dashboard-grid .btn-elder-lg,.dashboard-grid .btn { min-height:44px; }
+[data-bs-theme="dark"] .dashboard-period { background:#123b39; color:#f8fafc; }
+[data-bs-theme="dark"] .dashboard-grid .card-clean { background:var(--card); }
+@media (max-width: 1199.98px) { .dashboard-grid { grid-template-columns:1fr; }.dashboard-aside { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1rem; }.dashboard-aside .card-clean { margin:0!important; } }
+@media (max-width: 600px) { .dashboard-welcome { align-items:flex-start; flex-direction:column; }.dashboard-header-actions { width:100%; }.dashboard-header-actions .btn { flex:1; }.dashboard-stats { grid-template-columns:repeat(2,minmax(0,1fr)); gap:.6rem; }.dashboard-stats .card-clean { min-height:105px; padding:.85rem; }.dashboard-stats strong { font-size:1.65rem; }.dashboard-section-title { align-items:flex-start; flex-direction:column; }.dashboard-dose-row { grid-template-columns:52px minmax(0,1fr); }.dashboard-dose-actions { grid-column:1/-1; justify-content:flex-start; }.dashboard-dose-actions form { flex:1; }.dashboard-dose-actions .btn { width:100%; }.dashboard-aside { grid-template-columns:1fr; }.dashboard-next { align-items:flex-start; padding:1rem; } }

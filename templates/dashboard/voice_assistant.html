@@ -15,6 +15,7 @@
         <button type="button" class="btn btn-outline-primary btn-elder-lg" data-command="snooze">Snooze</button>
         <button type="button" class="btn btn-outline-secondary btn-elder-lg" data-command="help">Help</button>
     </div>
+    <p><strong>Recognition language:</strong> <span id="recognitionLanguage">{% if voice_language == 'ml' %}ml-IN{% else %}en-IN{% endif %}</span></p>
     <p><strong>Recognised words:</strong> <span id="recognisedSpeech" aria-live="polite">No speech heard yet.</span></p>
     <p id="recognitionSupport" class="text-secondary mb-0"></p>
 </section>

@@ -60,7 +60,9 @@ from core.voice_commands import (
     VOICE_COMMAND_PHRASES,
     VOICE_CONFIRMATION_REQUIRED,
     VOICE_NAVIGATION_ROUTES,
+    match_voice_alternatives,
     match_voice_command,
+    normalize_voice_phrase,
 )
 
 
@@ -93,6 +95,15 @@ class MediCareDjangoTests(TestCase):
         self.assertEqual(match_voice_command('  KAZHICHU!!! '), 'taken')
         self.assertIsNone(match_voice_command('please kazhichu'))
         self.assertIsNone(match_voice_command('kazhichu kazhichilla'))
+        self.assertEqual(match_voice_command('please go to the history page'), 'page_history')
+        self.assertEqual(match_voice_command('could you please help me'), 'help')
+        self.assertIsNone(match_voice_command('please kazhichu'))
+        self.assertIsNone(match_voice_command('mark this taken now'))
+        self.assertEqual(match_voice_alternatives(['unknown words', 'history']), 'page_history')
+        self.assertIsNone(match_voice_alternatives(['history', 'settings']))
+        self.assertIsNone(match_voice_alternatives(['unknown words', 'still unknown']))
+        self.assertEqual(normalize_voice_phrase('  HELLO,   World! '), 'hello world')
+        self.assertEqual(normalize_voice_phrase('കഴിച്ചു പോയി'), 'കഴിച്ചു പോയി')
         self.assertEqual(set(VOICE_COMMAND_PHRASES), set(VOICE_COMMAND_PHRASES.keys()))
 
     def test_voice_navigation_is_a_fixed_allow_list_and_taken_needs_confirmation(self):
@@ -112,6 +123,12 @@ class MediCareDjangoTests(TestCase):
         self.assertIn('confirmationRequired.includes(command)', assistant_script)
         self.assertIn('window.location.assign(url)', assistant_script)
         self.assertNotIn('window.location.assign(rawText)', assistant_script)
+        self.assertIn('recognition.maxAlternatives = 5', assistant_script)
+        self.assertIn('result[index].transcript', assistant_script)
+        self.assertIn('Alternatives:', assistant_script)
+        self.assertIn('Normalised:', assistant_script)
+        self.assertIn('Not matched.', assistant_script)
+        self.assertIn('matchCommand', assistant_script)
 
     def test_voice_setting_accepts_and_saves_each_supported_value(self):
         self._register('Voice User', 'voice-user@example.com', '9876543291', 'secret123')
@@ -186,6 +203,8 @@ class MediCareDjangoTests(TestCase):
         self.assertContains(page, 'data-confirm-taken=')
         self.assertContains(page, 'T: mark taken. This always asks for confirmation.')
         self.assertContains(page, 'Chrome, an internet connection')
+        self.assertContains(page, 'Recognition language')
+        self.assertContains(page, 'id="recognitionLanguage"')
 
     def test_public_pages_render_page_content(self):
         public_page_text = {

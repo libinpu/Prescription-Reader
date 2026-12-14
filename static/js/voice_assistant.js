@@ -4,6 +4,7 @@
 
     const live = document.getElementById('assistantAnnouncement');
     const heard = document.getElementById('recognisedSpeech');
+    const languageDisplay = document.getElementById('recognitionLanguage');
     const confirmPanel = document.getElementById('takenConfirmation');
     const confirmText = document.getElementById('takenConfirmationText');
     const doses = [...document.querySelectorAll('.assistant-dose')];
@@ -27,7 +28,14 @@
         const matches = Object.entries(phrases)
             .filter(([, aliases]) => aliases.some(alias => normalize(alias) === phrase))
             .map(([command]) => command);
-        return matches.length === 1 ? matches[0] : null;
+        if (matches.length === 1) return matches[0];
+        if (matches.length > 1) return null;
+        const safeMatches = Object.entries(phrases)
+            .filter(([command, aliases]) => (command === 'help' || command.startsWith('page_')) &&
+                aliases.some(alias => (` ${phrase} `).includes(` ${normalize(alias)} `)))
+            .map(([command]) => command);
+        const unique = [...new Set([...matches, ...safeMatches])];
+        return unique.length === 1 ? unique[0] : null;
     }
 
     function fill(template, values) {
@@ -141,9 +149,13 @@
         announce(panel.dataset.notUnderstood);
     }
 
-    function processCommand(rawText) {
-        heard.textContent = rawText;
-        const command = matchCommand(rawText);
+    function processCommand(rawText, alternatives = [rawText]) {
+        const normalized = normalize(rawText);
+        const readings = alternatives.map(matchCommand).filter(Boolean);
+        const distinct = [...new Set(readings)];
+        const command = distinct.length === 1 ? distinct[0] : null;
+        const alternativesText = alternatives.map(text => `“${text}”`).join('; ');
+        heard.textContent = `Heard: “${rawText}”. Normalised: “${normalized}”. Alternatives: ${alternativesText}.${command ? ` Matched: ${command}.` : ' Not matched.'}`;
         if (!command) return sayNotUnderstood();
 
         if (pendingAction) {
@@ -198,6 +210,7 @@
             const resume = listening;
             if (resume) recognition.stop();
             recognition.lang = language === 'ml' ? 'ml-IN' : 'en-IN';
+            languageDisplay.textContent = recognition.lang;
             if (resume) setTimeout(() => { try { recognition.start(); } catch (_) {} }, 100);
         }
         announce(language === 'ml' ? 'ഭാഷ മലയാളത്തിലേക്ക് മാറ്റി.' : 'Command language switched to English.');
@@ -224,9 +237,15 @@
     } else {
         recognition = new Recognition();
         recognition.lang = language === 'ml' ? 'ml-IN' : 'en-IN';
+        recognition.maxAlternatives = 5;
+        languageDisplay.textContent = recognition.lang;
         recognition.continuous = true;
         recognition.interimResults = false;
-        recognition.onresult = event => processCommand(event.results[event.results.length - 1][0].transcript);
+        recognition.onresult = event => {
+            const result = event.results[event.results.length - 1];
+            const alternatives = Array.from({ length: Math.min(result.length, 5) }, (_, index) => result[index].transcript);
+            processCommand(alternatives[0] || '', alternatives);
+        };
         recognition.onerror = () => sayNotUnderstood();
         recognition.onend = () => {
             if (listening) setTimeout(() => { try { recognition.start(); } catch (_) {} }, 150);
@@ -236,6 +255,7 @@
             listening = !listening;
             if (listening) {
                 recognition.lang = language === 'ml' ? 'ml-IN' : 'en-IN';
+                languageDisplay.textContent = recognition.lang;
                 try { recognition.start(); } catch (_) {}
                 startButton.textContent = language === 'ml' ? 'നിർത്തുക' : 'Stop listening';
                 support.textContent = language === 'ml' ? 'കേൾക്കുന്നു. മൈക്രോഫോൺ അനുമതി ആവശ്യമാണ്.' : 'Listening. Chrome needs microphone permission and an internet connection.';

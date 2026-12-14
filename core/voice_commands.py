@@ -65,7 +65,7 @@ def normalize_voice_phrase(text):
     return re.sub(r'\s+', ' ', text).strip()
 
 
-def match_voice_command(text, phrase_table=None):
+def match_voice_command(text, phrase_table=None, allow_safe_partial=True):
     normalized = normalize_voice_phrase(text)
     if not normalized:
         return None
@@ -74,5 +74,27 @@ def match_voice_command(text, phrase_table=None):
         command
         for command, phrases in table.items()
         if any(normalize_voice_phrase(phrase) == normalized for phrase in phrases)
+    }
+    if len(matches) == 1:
+        return next(iter(matches))
+    if matches:
+        return None
+    if allow_safe_partial:
+        padded = f' {normalized} '
+        matches.update(
+            command
+            for command, aliases in table.items()
+            if command == 'help' or command.startswith('page_')
+            if any(f' {normalize_voice_phrase(alias)} ' in padded for alias in aliases)
+        )
+    return next(iter(matches)) if len(matches) == 1 else None
+
+
+def match_voice_alternatives(alternatives, phrase_table=None):
+    """Return one unambiguous command across the browser's recognition alternatives."""
+    matches = {
+        command
+        for text in alternatives
+        if (command := match_voice_command(text, phrase_table=phrase_table)) is not None
     }
     return next(iter(matches)) if len(matches) == 1 else None

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load time_display %}
 {% block title %}SMS Reminder History - {{ t.app_name }}{% endblock %}
 {% block content %}
 <form method="post" action="{% url 'refresh_sms_delivery_status' %}" class="mb-3">{% csrf_token %}<button class="btn btn-primary-teal" type="submit">Refresh delivery status</button></form>
@@ -26,8 +27,8 @@
                                 {% if log.is_test %}<span class="badge text-bg-info">{{ t.test }}</span>{% endif %}
                                 {% if log.dosage %}<br><span class="small text-muted">{{ log.dosage }}</span>{% endif %}
                             </td>
-                            <td>{{ log.occurrence_at|date:"M j, Y" }} · {{ log.occurrence_at|time:"g:i A" }}</td>
-                            <td>{{ log.attempted_at|date:"M j, Y" }} · {{ log.attempted_at|time:"g:i A" }}</td>
+                            <td>{{ log.occurrence_at|date:"M j, Y" }} · {{ log.occurrence_at|time_ampm }}</td>
+                            <td>{{ log.attempted_at|date:"M j, Y" }} · {{ log.attempted_at|time_ampm }}</td>
                             <td>{{ log.attempt_number }}</td>
                             <td>
                                 <span class="badge {% if log.status == 'delivered' %}text-bg-success{% elif log.status == 'sent' %}text-bg-primary{% elif log.status == 'failed' or log.status == 'unknown' %}text-bg-danger{% elif log.status == 'simulated' %}text-bg-warning{% else %}text-bg-secondary{% endif %}">

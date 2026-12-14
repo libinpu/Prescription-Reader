@@ -16,7 +16,7 @@ from core.models import (
     ReminderNotificationLog,
     User,
 )
-from core.time_utils import INDIA_TIME_ZONE, india_now, india_now_naive
+from core.time_utils import INDIA_TIME_ZONE, format_time_ampm, format_time_spoken, india_now, india_now_naive
 from core.twilio_service import (
     TwilioDeliveryError,
     check_phone_verification,
@@ -50,14 +50,12 @@ def format_medicine_reminder(reminder, channel):
             user = User.objects.filter(pk=reminder.user_id).only('language').first()
             if user and user.language == 'ml':
                 return f'സമയം: {reminder.medicine_name}, {dosage}, {instruction}.'
-            time = reminder.reminder_time
-            hour = time.hour % 12 or 12
-            clock = f"{hour} o'clock in the {'morning' if time.hour < 12 else 'afternoon' if time.hour < 17 else 'evening'}"
+            clock = format_time_spoken(reminder.reminder_time)
             return f'Time to take {reminder.medicine_name}, {dosage}, {instruction}, at {clock}.'
         return 'Medicine reminder. It is time for your medicine. Please open Prescription Reader.'
 
     instruction = dict(Medicine.FOOD_CHOICES).get(reminder.instructions, 'As directed')
-    display_time = reminder.reminder_time.strftime('%I:%M %p')
+    display_time = format_time_ampm(reminder.reminder_time)
     return (
         'Medicine Reminder - MediCare Elder\n\n'
         'It is time to take your medicine.\n\n'
@@ -203,7 +201,7 @@ def _deliver_channel(reminder, occurrence_at, channel, dry_run=False):
         content_variables = {
             '1': reminder.medicine_name,
             '2': reminder.dosage,
-            '3': reminder.reminder_time.strftime('%I:%M %p'),
+            '3': format_time_ampm(reminder.reminder_time),
             '4': dict(Medicine.FOOD_CHOICES).get(reminder.instructions, 'As directed'),
         }
     try:

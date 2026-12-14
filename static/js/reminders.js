@@ -142,11 +142,19 @@
         }
     }
 
+    function formatTimeDisplay(value) {
+        const match = /^(\d{1,2}):(\d{2})$/.exec(String(value || ''));
+        if (!match) return value;
+        const hour24 = Number(match[1]);
+        const hour12 = hour24 % 12 || 12;
+        return `${hour12}:${match[2]} ${hour24 < 12 ? 'AM' : 'PM'}`;
+    }
+
     function showBrowserNotification(medicineName, dosage, scheduledTime, labels, bodyOverride) {
         if (!('Notification' in window)) return;
         if (Notification.permission === 'granted') {
             const body = bodyOverride || labels.reminderBody
-                .replace('{time}', scheduledTime)
+                .replace('{time}', formatTimeDisplay(scheduledTime))
                 .replace('{medicine}', medicineName)
                 .replace('{dosage}', dosage);
             new Notification(labels.reminderTitle, {
@@ -188,7 +196,7 @@
             card.innerHTML = `
                 <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3">
                     <div>
-                        <span class="badge bg-warning text-dark mb-1">${labels.scheduled} • ${dose.scheduled_time}</span>
+                        <span class="badge bg-warning text-dark mb-1">${labels.scheduled} • ${formatTimeDisplay(dose.scheduled_time)}</span>
                         <h5 class="mb-1 fw-bold">${dose.medicine_name} — ${dose.dosage}</h5>
                         <div class="text-muted small">${labels.instructions}: ${foodInstruction}</div>
                     </div>

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load time_display %}
 {% block title %}{{ t.nav_reminders }} - {{ t.app_name }}{% endblock %}
 {% block content %}
 <div class="d-flex justify-content-between align-items-center mb-4">
@@ -16,7 +17,7 @@
         <div class="d-grid gap-3">
             {% for dose in doses %}
             <div class="dose-row">
-                <span class="badge text-bg-warning dose-time-badge">{{ dose.scheduled_time }}</span>
+                <span class="badge text-bg-warning dose-time-badge">{{ dose.scheduled_time|time_ampm }}</span>
                 <div class="dose-info">
                     <div class="fw-bold fs-5">{{ dose.medicine.medicine_name }} — {{ dose.medicine.dosage }}</div>
                     <div class="text-secondary">{{ t.scheduled_time }} ·

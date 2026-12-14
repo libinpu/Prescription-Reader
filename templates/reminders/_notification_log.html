@@ -1,3 +1,4 @@
+{% load time_display %}
 {% if logs %}
     <div class="list-group list-group-flush">
     {% for log in logs %}
@@ -8,7 +9,7 @@
                         {{ log.medicine_name }}{% if log.dosage %} · {{ log.dosage }}{% endif %}
                         {% if log.is_test %}<span class="badge text-bg-info">{{ t.test }}</span>{% endif %}
                     </div>
-                    <div class="small text-muted">{{ log.occurrence_at|date:"M j, Y" }} · {{ log.occurrence_at|time:"g:i A" }} · attempt {{ log.attempt_number }}</div>
+                    <div class="small text-muted">{{ log.occurrence_at|date:"M j, Y" }} · {{ log.occurrence_at|time_ampm }} · attempt {{ log.attempt_number }}</div>
                     {% if log.twilio_message_sid %}<div class="small text-muted">SID: {{ log.twilio_message_sid }}</div>{% endif %}
                     {% if log.provider_status %}<div class="small text-muted">Delivery status: {{ log.provider_status|title }}{% if log.error_code %}. Error code {{ log.error_code }}{% endif %}</div>{% endif %}
                     {% if log.error_message %}<div class="small text-danger">{{ log.error_message }}{% if log.error_code %} ({{ log.error_code }}){% endif %}</div>{% endif %}

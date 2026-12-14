@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load time_display %}
 {% block title %}{{ t.nav_medicines }} - {{ t.app_name }}{% endblock %}
 {% block content %}
 <header class="d-flex justify-content-between align-items-center mb-4">
@@ -25,7 +26,7 @@
                         <p>{{ med.dosage }} · {{ med.frequency }} ({{ med.get_food_instruction_display }})</p>
                         <div class="mb-3">
                             {% for s in med.schedules.all %}
-                                {% if s.reminder_enabled %}<span class="badge bg-info text-dark">{{ s.get_period_label_display }} {{ s.scheduled_time }}</span>{% endif %}
+                                {% if s.reminder_enabled %}<span class="badge bg-info text-dark">{{ s.get_period_label_display }} {{ s.scheduled_time|time_ampm }}</span>{% endif %}
                             {% endfor %}
                             <span class="badge {% if med.is_archived %}bg-dark{% elif med.is_active %}bg-success{% else %}bg-secondary{% endif %}">
                                 {% if med.is_archived %}Archived{% elif med.is_active %}Active{% else %}Paused{% endif %}

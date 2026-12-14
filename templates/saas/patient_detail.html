@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load time_display %}
 {% block title %}{{ patient.full_name }} - {{ t.app_name }}{% endblock %}
 {% block content %}
 <div class="card-clean p-4 mb-4">
@@ -11,7 +12,7 @@
     {% if appointments %}
         <ul class="list-group list-group-flush">
             {% for a in appointments %}
-            <li class="list-group-item px-0">Dr. {{ a.doctor_name }} — {{ a.appointment_datetime|date:"Y-m-d H:i" }} ({{ a.get_status_display }})</li>
+            <li class="list-group-item px-0">Dr. {{ a.doctor_name }} — {{ a.appointment_datetime|date:"Y-m-d" }} {{ a.appointment_datetime|time_ampm }} ({{ a.get_status_display }})</li>
             {% endfor %}
         </ul>
     {% else %}

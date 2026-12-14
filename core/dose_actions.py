@@ -5,7 +5,7 @@ from django.db import transaction
 from core.models import DoseRecord, UserSettings
 from core.inventory_services import deduct_stock_for_dose, restore_stock_for_dose
 from core.scheduler import notify_caregivers
-from core.time_utils import india_now_naive
+from core.time_utils import format_time_ampm, india_now_naive
 
 
 class DoseActionError(ValueError):
@@ -46,7 +46,7 @@ def confirm_dose_action(user_id, dose_id, action):
                     notification_type='dose_taken',
                     message=(
                         f'{dose.user.name} took {dose.medicine.medicine_name} '
-                        f'({dose.medicine.dosage}) scheduled at {dose.scheduled_time}.'
+                        f'({dose.medicine.dosage}) scheduled at {format_time_ampm(dose.scheduled_time)}.'
                     ),
                 )
         elif not user_settings or user_settings.notify_caregiver_on_not_taken:
@@ -57,7 +57,7 @@ def confirm_dose_action(user_id, dose_id, action):
                 notification_type='dose_not_taken',
                 message=(
                     f'{dose.user.name} skipped {dose.medicine.medicine_name} '
-                    f'({dose.medicine.dosage}) at {dose.scheduled_time}.'
+                    f'({dose.medicine.dosage}) at {format_time_ampm(dose.scheduled_time)}.'
                 ),
             )
 

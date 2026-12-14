@@ -46,7 +46,7 @@ from core.models import (
     UserSettings,
 )
 from core.scheduler import ensure_daily_dose_records
-from core.time_utils import india_now_naive, india_today
+from core.time_utils import format_time_ampm, india_now_naive, india_today
 
 
 def display_dose_status(dose, now=None):
@@ -517,7 +517,7 @@ def _prescription_time_suggestion(frequency):
         'night_time': '21:00' if night else '',
     }
     suggestion['summary'] = ', '.join(
-        f'{label} {suggestion[field]}'
+        f'{label} {format_time_ampm(suggestion[field])}'
         for label, field in (
             ('Morning', 'morning_time'),
             ('Afternoon', 'afternoon_time'),

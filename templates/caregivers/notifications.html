@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load time_display %}
 {% block title %}{{ t.nav_notifications }} - {{ t.app_name }}{% endblock %}
 {% block content %}
 <div class="d-flex justify-content-between align-items-center mb-4">
@@ -15,7 +16,7 @@
             <div class="list-group-item px-0 d-flex justify-content-between align-items-start {% if not n.is_read %}fw-semibold{% endif %}">
                 <div>
                     <div>{{ n.message }}</div>
-                    <small class="text-muted">{{ n.notification_type }} • {{ n.created_at|date:"Y-m-d H:i" }}</small>
+                    <small class="text-muted">{{ n.notification_type }} • {{ n.created_at|date:"Y-m-d" }} {{ n.created_at|time_ampm }}</small>
                 </div>
                 {% if not n.is_read %}<span class="badge bg-primary">New</span>{% endif %}
             </div>

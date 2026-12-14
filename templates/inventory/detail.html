@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load time_display %}
 {% block title %}{{ batch.medicine_name }} Stock - {{ t.app_name }}{% endblock %}
 {% block content %}
 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
@@ -85,7 +86,7 @@
                         <tbody>
                             {% for item in transactions %}
                             <tr>
-                                <td>{{ item.created_at|date:"M d, Y H:i" }}</td>
+                                <td>{{ item.created_at|date:"M d, Y" }} {{ item.created_at|time_ampm }}</td>
                                 <td>{{ item.get_transaction_type_display }}</td>
                                 <td>{{ item.quantity|floatformat:-3 }} {{ batch.get_unit_display }}</td>
                                 <td>{{ item.quantity_before|floatformat:-3 }} → {{ item.quantity_after|floatformat:-3 }}</td>

@@ -2,7 +2,7 @@ import io
 import re
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from io import StringIO
 from threading import Barrier
@@ -15,7 +15,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.db import IntegrityError, connection, transaction
 from django.db import close_old_connections
-from django.test import Client, TestCase, TransactionTestCase, override_settings
+from django.test import Client, SimpleTestCase, TestCase, TransactionTestCase, override_settings
 from django.urls import reverse
 from PIL import Image, ImageDraw, ImageFont
 
@@ -47,7 +47,7 @@ from core.reminder_services import (
 )
 from core.dose_actions import confirm_dose_action
 from core.scheduler import ensure_daily_dose_records, process_due_reminders as process_missed_doses
-from core.time_utils import INDIA_TIME_ZONE, india_now, india_now_naive, india_today
+from core.time_utils import INDIA_TIME_ZONE, format_time_ampm, format_time_spoken, india_now, india_now_naive, india_today
 from core.twilio_service import (
     TwilioDeliveryError,
     TwilioMessageResult,
@@ -56,6 +56,25 @@ from core.twilio_service import (
     send_message,
     start_phone_verification,
 )
+
+
+class TimeDisplayFormattingTests(SimpleTestCase):
+    def test_24_hour_values_render_as_ascii_12_hour_values(self):
+        expected = {
+            '08:00': '8:00 AM',
+            '21:00': '9:00 PM',
+            '00:00': '12:00 AM',
+            '12:00': '12:00 PM',
+            '12:30': '12:30 PM',
+        }
+        for stored, displayed in expected.items():
+            with self.subTest(stored=stored):
+                self.assertEqual(format_time_ampm(stored), displayed)
+
+    def test_spoken_sms_time_keeps_minutes_and_clear_am_pm_period(self):
+        self.assertEqual(format_time_spoken(time(8, 0)), "8 o'clock in the morning")
+        self.assertEqual(format_time_spoken(time(8, 30)), '8:30 in the morning')
+        self.assertEqual(format_time_spoken(time(21, 0)), "9 o'clock in the evening")
 
 class MediCareDjangoTests(TestCase):
     def test_voice_setting_accepts_and_saves_each_supported_value(self):
@@ -1255,7 +1274,9 @@ class MedicineReminderAndDailyInventoryAlertTests(TestCase):
         )
         response = self.client.get(reverse('medicines_edit', args=[self.medicine.id]))
         self.assertContains(response, 'Reminder times')
-        self.assertContains(response, '08:00')
+        self.assertContains(response, 'value="08:00"')
+        detail = self.client.get(reverse('medicines_detail', args=[self.medicine.id]))
+        self.assertContains(detail, '8:00 AM')
         self.client.post(reverse('medicines_edit', args=[self.medicine.id]), {
             'reminder_action': 'save', 'reminder_id': reminder.id, 'reminder_time': '09:15',
         })
@@ -1860,7 +1881,7 @@ class TwilioMedicineReminderTests(TestCase):
         scheduled = self.now.replace(hour=8, minute=0, second=0, microsecond=0)
         reminder = self._create_reminder(reminder_time=scheduled.time())
         preferences = self._enable_channel()
-        self.assertEqual(reminder_send_status(reminder, scheduled - timedelta(minutes=1), preferences), 'Sends at 08:00')
+        self.assertEqual(reminder_send_status(reminder, scheduled - timedelta(minutes=1), preferences), 'Sends at 8:00 AM')
         self.assertEqual(reminder_send_status(reminder, scheduled + timedelta(minutes=6), preferences), 'Missed the 5-minute window')
         self.assertEqual(reminder_send_status(reminder, scheduled + timedelta(minutes=6), preferences, 'sent', scheduled.replace(tzinfo=None)), 'Sent')
         preferences.sms_enabled = False
@@ -1888,6 +1909,29 @@ class TwilioMedicineReminderTests(TestCase):
         self.assertEqual(sender.call_count, 1)
         log = ReminderNotificationLog.objects.get(reminder=reminder)
         self.assertEqual(log.occurrence_at.date(), reminder_date)
+
+    @override_settings(TWILIO_TEST_MODE=False)
+    def test_0800_reminder_still_sends_at_0800_and_keeps_24_hour_value(self):
+        run_at = datetime.combine(self.now.date(), time(8, 0), tzinfo=INDIA_TIME_ZONE)
+        reminder = self._create_reminder(start_date=run_at.date(), reminder_time=time(8, 0))
+        self._enable_channel()
+        with patch('core.reminder_services.send_message', return_value=TwilioMessageResult(
+            sid='SM' + 'h' * 32, status='queued'
+        )) as sender:
+            result = process_due_reminders(now=run_at)
+        self.assertEqual(result['sent'], 1)
+        sender.assert_called_once()
+        reminder.refresh_from_db()
+        self.assertEqual(reminder.reminder_time.strftime('%H:%M'), '08:00')
+        log = ReminderNotificationLog.objects.get(reminder=reminder)
+        self.assertEqual(log.occurrence_at.time(), time(8, 0))
+
+    def test_named_sms_time_uses_12_hour_spoken_wording(self):
+        from core.reminder_services import format_medicine_reminder
+
+        reminder = self._create_reminder(reminder_time=time(8, 30))
+        NotificationPreferences.objects.create(user=self.user, include_medicine_name_in_sms=True)
+        self.assertIn('at 8:30 in the morning', format_medicine_reminder(reminder, 'sms'))
 
     @override_settings(TWILIO_TEST_MODE=False)
     def test_test_sms_sends_exact_message_and_is_rate_limited(self):
@@ -3132,8 +3176,8 @@ class PrescriptionReviewSafetyTests(TestCase):
         sms_page = self.client.get(reverse('automatic_reminders'))
         self.assertEqual(sms_page.status_code, 200)
         self.assertContains(sms_page, 'Metformin')
-        self.assertContains(sms_page, '08:00')
-        self.assertContains(sms_page, '21:00')
+        self.assertContains(sms_page, '8:00 AM')
+        self.assertContains(sms_page, '9:00 PM')
 
     def test_unverified_or_no_consent_saves_medicine_but_creates_no_sms_reminder(self):
         NotificationPreferences.objects.create(

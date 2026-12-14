@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load time_display %}
 {% block title %}{{ med.medicine_name }} - {{ t.app_name }}{% endblock %}
 {% block content %}
 <header class="d-flex flex-column flex-md-row justify-content-between gap-3 mb-4">
@@ -8,7 +9,7 @@
 
 <section class="card-clean p-4 mb-4">
     <h2 class="h4">SMS reminders</h2>
-    {% if med.sms_reminders.all %}<ul>{% for reminder in med.sms_reminders.all %}{% if not reminder.is_deleted %}<li>{{ reminder.reminder_time|time:'H:i' }}{% if reminder.is_paused %} (paused){% endif %}</li>{% endif %}{% empty %}<li>No reminders linked.</li>{% endfor %}</ul>{% else %}<p>No reminders linked.</p>{% endif %}
+    {% if med.sms_reminders.all %}<ul>{% for reminder in med.sms_reminders.all %}{% if not reminder.is_deleted %}<li>{{ reminder.reminder_time|time_ampm }}{% if reminder.is_paused %} (paused){% endif %}</li>{% endif %}{% empty %}<li>No reminders linked.</li>{% endfor %}</ul>{% else %}<p>No reminders linked.</p>{% endif %}
     {% if med.is_active and not med.is_archived %}
     <form method="post">{% csrf_token %}<input type="hidden" name="action" value="create_schedule_reminders"><button class="btn btn-outline-primary" type="submit">Create reminders from schedule</button></form>
     {% else %}<p class="mb-0">Reminders are unavailable while this medicine is inactive or archived.</p>{% endif %}
@@ -62,7 +63,7 @@
 <section class="card-clean p-4">
     <h2 class="h4">Stock transaction history</h2>
     {% if history %}<div class="table-responsive"><table class="table"><thead><tr><th>Date</th><th>Change</th><th>Before</th><th>After</th><th>Reason</th></tr></thead><tbody>
-    {% for entry in history %}<tr><td>{{ entry.created_at|date:"Y-m-d H:i" }}</td><td>{{ entry.get_transaction_type_display }} · {{ entry.quantity|floatformat:-3 }} {{ entry.batch.get_unit_display }}</td><td>{{ entry.quantity_before|floatformat:-3 }}</td><td>{{ entry.quantity_after|floatformat:-3 }}</td><td>{{ entry.reason }}</td></tr>{% endfor %}
+    {% for entry in history %}<tr><td>{{ entry.created_at|date:"Y-m-d" }} {{ entry.created_at|time_ampm }}</td><td>{{ entry.get_transaction_type_display }} · {{ entry.quantity|floatformat:-3 }} {{ entry.batch.get_unit_display }}</td><td>{{ entry.quantity_before|floatformat:-3 }}</td><td>{{ entry.quantity_after|floatformat:-3 }}</td><td>{{ entry.reason }}</td></tr>{% endfor %}
     </tbody></table></div>{% else %}<p class="mb-0">No stock transactions recorded.</p>{% endif %}
 </section>
 {% endblock %}

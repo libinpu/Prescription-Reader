@@ -3,7 +3,7 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from django.db import transaction
 from django.db.models import Q
 from core.models import Medicine, DoseRecord, CaregiverLink, Notification, UserSettings
-from core.time_utils import INDIA_TIME_ZONE, india_now_naive
+from core.time_utils import INDIA_TIME_ZONE, format_time_ampm, india_now_naive
 
 
 def ensure_daily_dose_records(user_id: int, target_date: date) -> None:
@@ -156,7 +156,7 @@ def process_due_reminders(now=None) -> dict:
                         notification_type='dose_unacknowledged',
                         message=(
                             f'{dose.user.name} did not acknowledge {dose.medicine.medicine_name} '
-                            f'({dose.medicine.dosage}) scheduled at {dose.scheduled_time}.'
+                            f'({dose.medicine.dosage}) scheduled at {format_time_ampm(dose.scheduled_time)}.'
                         ),
                     )
             elif update_fields:

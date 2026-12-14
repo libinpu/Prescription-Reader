@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load time_display %}
 {% block title %}{{ t.nav_upload_rx }} - {{ t.app_name }}{% endblock %}
 {% block content %}
 <div class="row g-4">
@@ -46,7 +47,7 @@
                     <div class="list-group-item px-0 d-flex justify-content-between align-items-center">
                         <div>
                             <a href="{% url 'prescription_result' rx.id %}" class="fw-semibold text-decoration-none">{{ rx.original_filename }}</a>
-                            <div class="small text-muted">{{ rx.upload_date|date:"Y-m-d H:i" }} • Status: <span class="badge bg-secondary">{{ rx.processing_status }}</span></div>
+                            <div class="small text-muted">{{ rx.upload_date|date:"Y-m-d" }} {{ rx.upload_date|time_ampm }} • Status: <span class="badge bg-secondary">{{ rx.processing_status }}</span></div>
                         </div>
                         <form method="POST" action="{% url 'prescription_delete' rx.id %}">
                             {% csrf_token %}

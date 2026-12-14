@@ -31,7 +31,7 @@ from core.reminder_services import (
     verify_phone_number,
 )
 from core.translations import TRANSLATIONS
-from core.time_utils import india_now, india_now_naive
+from core.time_utils import format_time_ampm, india_now, india_now_naive
 from core.reminder_services import DELIVERY_GRACE
 from core.twilio_service import (
     TwilioDeliveryError,
@@ -78,7 +78,7 @@ def reminder_send_status(reminder, now, preferences, latest_status='', latest_oc
         return 'Not sent: no consent'
     if occurs_today and occurrence <= now_local and now_local - occurrence > DELIVERY_GRACE:
         return 'Missed the 5-minute window'
-    return f'Sends at {reminder.reminder_time.strftime("%H:%M")}'
+    return f'Sends at {format_time_ampm(reminder.reminder_time)}'
 
 
 @login_required

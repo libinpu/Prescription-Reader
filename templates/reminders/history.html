@@ -19,7 +19,11 @@
                 <tbody>
                     {% for log in logs %}
                         <tr>
-                            <td><strong>{{ log.medicine_name }}</strong><br><span class="small text-muted">{{ log.dosage }}</span></td>
+                            <td>
+                                <strong>{{ log.medicine_name }}</strong>
+                                {% if log.is_test %}<span class="badge text-bg-info">{{ t.test }}</span>{% endif %}
+                                {% if log.dosage %}<br><span class="small text-muted">{{ log.dosage }}</span>{% endif %}
+                            </td>
                             <td>{{ log.occurrence_at|date:"M j, Y" }} · {{ log.occurrence_at|time:"g:i A" }}</td>
                             <td>{{ log.attempted_at|date:"M j, Y" }} · {{ log.attempted_at|time:"g:i A" }}</td>
                             <td>{{ log.attempt_number }}</td>

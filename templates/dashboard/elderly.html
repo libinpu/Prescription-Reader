@@ -50,6 +50,8 @@
     {% endif %}
 </section>
 
+{% if next_dose %}<section class="card-clean p-3 mb-4" aria-label="Next dose"><h2 class="h5">Next dose</h2><strong>{{ next_dose.medicine.medicine_name }}</strong> · {{ next_dose.scheduled_time }} · {{ next_dose.medicine.dosage }}</section>{% endif %}
+
 <div class="row g-4 align-items-start">
     <section class="col-xl-8" aria-labelledby="todayTimelineTitle">
         <div class="card-clean">
@@ -64,12 +66,13 @@
             </div>
 
             {% if today_doses %}
-                {% for dose in today_doses %}
+                {% regroup today_doses by schedule.get_period_label_display as dose_periods %}
+                {% for period in dose_periods %}<h3 class="h5 mt-3">{{ period.grouper|default:"Other times" }}</h3>{% for dose in period.list %}
                     <div class="dose-row">
                         <span class="badge text-bg-warning dose-time-badge">{{ dose.scheduled_time }}</span>
                         <div class="dose-info">
                             <div class="dose-medicine-name">{{ dose.medicine.medicine_name }}</div>
-                            <div class="dose-details">
+                            <div class="dose-details"><strong>{% if dose.display_status == 'upcoming' %}◷ Upcoming{% elif dose.display_status == 'due_now' %}⏰ Due now{% elif dose.display_status == 'overdue' %}⚠ Overdue{% elif dose.display_status == 'taken' %}✓ Taken{% elif dose.display_status == 'skipped' %}⊘ Skipped{% else %}⚠ Missed{% endif %}</strong> ·
                                 {{ dose.medicine.dosage }} ·
                                 {% if dose.medicine.food_instruction == 'before_food' %}{{ t.before_food }}
                                 {% elif dose.medicine.food_instruction == 'after_food' %}{{ t.after_food }}
@@ -111,7 +114,7 @@
                             {% endif %}
                         </div>
                     </div>
-                {% endfor %}
+                {% endfor %}{% endfor %}
             {% else %}
                 <div class="empty-state">
                     <i class="bi bi-calendar-check" aria-hidden="true"></i>

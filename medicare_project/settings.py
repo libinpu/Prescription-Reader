@@ -7,6 +7,8 @@ from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
+TEMP_DIR = BASE_DIR / '.tmp'
+TEMP_DIR.mkdir(parents=True, exist_ok=True)
 load_dotenv(BASE_DIR / '.env.local')
 load_dotenv(BASE_DIR / '.env')
 

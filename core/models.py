@@ -490,6 +490,7 @@ class ReminderNotificationLog(models.Model):
     occurrence_at = models.DateTimeField()
     channel = models.CharField(max_length=12, choices=CHANNEL_CHOICES)
     attempt_number = models.PositiveSmallIntegerField(default=1)
+    is_test = models.BooleanField(default=False)
     status = models.CharField(max_length=12, choices=STATUS_CHOICES, default='sending')
     retryable = models.BooleanField(default=False)
     twilio_message_sid = models.CharField(max_length=40, null=True, blank=True, unique=True)

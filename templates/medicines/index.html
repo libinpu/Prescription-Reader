@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ t.nav_medicines }} - {{ t.app_name }}{% endblock %}
 {% block content %}
-<div class="d-flex justify-content-between align-items-center mb-4">
+<header class="d-flex justify-content-between align-items-center mb-4">
     <h2 class="fw-bold mb-0"><i class="bi bi-capsule me-2"></i>{{ t.nav_medicines }}</h2>
     <div class="d-flex flex-wrap gap-2">
         <a href="{% url 'inventory_index' %}" class="btn btn-outline-primary btn-elder-lg">
@@ -11,28 +11,16 @@
             <i class="bi bi-plus-circle me-2"></i>{{ t.nav_add_medicine }}
         </a>
     </div>
-</div>
+</header>
 <div class="d-flex gap-2 mb-3">
     <a href="{% url 'medicines_index' %}" class="btn {% if not show_archived %}btn-primary-teal{% else %}btn-outline-secondary{% endif %}">Current medicines</a>
     <a href="{% url 'medicines_index' %}?archived=1" class="btn {% if show_archived %}btn-primary-teal{% else %}btn-outline-secondary{% endif %}">Archived medicines</a>
 </div>
 <div class="card-clean p-4">
     {% if medicines %}
-        <div class="table-responsive">
-            <table class="table table-hover align-middle">
-                <thead>
-                    <tr>
-                        <th>{{ t.medicine_name }}</th>
-                        <th>{{ t.dosage }}</th>
-                        <th>Frequency</th>
-                        <th>Timings</th>
-                        <th>{{ t.status }}</th>
-                        <th>{{ t.actions }}</th>
-                    </tr>
-                </thead>
-                <tbody>
+        <div class="medicine-card-grid row g-3">
                     {% for med in medicines %}
-                    <tr>
+                    <article class="col-md-6"><div class="card-clean p-4 h-100">
                         <td class="fw-bold">{{ med.medicine_name }}</td>
                         <td>{{ med.dosage }}</td>
                         <td>{{ med.frequency }} ({{ med.get_food_instruction_display }})</td>
@@ -64,10 +52,8 @@
                                 </form>
                             {% endif %}
                         </td>
-                    </tr>
+                    </div></article>
                     {% endfor %}
-                </tbody>
-            </table>
         </div>
     {% else %}
         <p class="text-muted mb-0">{% if show_archived %}No archived medicines.{% else %}No medicines added yet. Add a medicine manually or upload a prescription.{% endif %}</p>

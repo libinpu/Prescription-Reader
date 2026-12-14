@@ -478,6 +478,92 @@ class MedicineArchiveAndDoseActionTests(TestCase):
         ensure_daily_dose_records(self.user.id, self.today)
         self.dose = DoseRecord.objects.get(user=self.user, scheduled_date=self.today)
 
+    @override_settings(CSRF_COOKIE_HTTPONLY=True)
+    def test_dose_actions_accept_csrf_token_from_loaded_page(self):
+        client = Client(enforce_csrf_checks=True)
+        client.force_login(self.user)
+        for language in ('en', 'ml'):
+            self.user.language = language
+            self.user.save(update_fields=['language'])
+            for page_name in ('dashboard', 'reminders_index'):
+                page = client.get(reverse(page_name))
+                self.assertEqual(page.status_code, 200)
+                token_match = re.search(
+                    rb'name="csrfmiddlewaretoken" value="([^"]+)"', page.content
+                )
+                self.assertIsNotNone(token_match, page_name)
+                form_token_data = {
+                    'csrfmiddlewaretoken': token_match.group(1).decode()
+                }
+
+                for action in ('taken', 'not_taken'):
+                    with self.subTest(language=language, page=page_name, action=action):
+                        response = client.post(
+                            reverse('confirm_dose', args=[self.dose.id]),
+                            {**form_token_data, 'action': action},
+                        )
+                        self.assertEqual(response.status_code, 302)
+                        self.dose.refresh_from_db()
+                        self.assertEqual(self.dose.status, action)
+                        self.dose.status = 'pending'
+                        self.dose.response_time = None
+                        self.dose.save(update_fields=['status', 'response_time'])
+
+                with self.subTest(language=language, page=page_name, action='snooze'):
+                    response = client.post(
+                        reverse('snooze_dose', args=[self.dose.id]), form_token_data
+                    )
+                    self.assertEqual(response.status_code, 302)
+                    self.dose.refresh_from_db()
+                    self.assertEqual(self.dose.status, 'pending')
+                    self.assertIsNotNone(self.dose.snoozed_until)
+                    self.dose.snoozed_until = None
+                    self.dose.save(update_fields=['snoozed_until'])
+
+            # The popup reads this page token, so it still works if JS cannot
+            # read the CSRF cookie (for example when CSRF_COOKIE_HTTPONLY=True).
+            page = client.get(reverse('dashboard'))
+            popup_token_match = re.search(
+                rb'<meta name="csrf-token" content="([^"]+)"', page.content
+            )
+            self.assertIsNotNone(popup_token_match)
+            popup_token_data = {
+                'csrfmiddlewaretoken': popup_token_match.group(1).decode()
+            }
+            for action in ('taken', 'not_taken'):
+                with self.subTest(language=language, page='popup', action=action):
+                    response = client.post(
+                        reverse('confirm_dose', args=[self.dose.id]),
+                        {**popup_token_data, 'action': action},
+                    )
+                    self.assertEqual(response.status_code, 302)
+                    self.dose.refresh_from_db()
+                    self.assertEqual(self.dose.status, action)
+                    self.dose.status = 'pending'
+                    self.dose.response_time = None
+                    self.dose.save(update_fields=['status', 'response_time'])
+            with self.subTest(language=language, page='popup', action='snooze'):
+                response = client.post(
+                    reverse('snooze_dose', args=[self.dose.id]), popup_token_data
+                )
+                self.assertEqual(response.status_code, 302)
+                self.dose.refresh_from_db()
+                self.assertIsNotNone(self.dose.snoozed_until)
+                self.dose.snoozed_until = None
+                self.dose.save(update_fields=['snoozed_until'])
+
+        popup_script = (settings.BASE_DIR / 'static' / 'js' / 'reminders.js').read_text(
+            encoding='utf-8'
+        )
+        self.assertEqual(popup_script.count('name="csrfmiddlewaretoken"'), 3)
+        self.assertEqual(popup_script.count('name="csrf_token"'), 0)
+        self.assertEqual(popup_script.count('action="/reminders/confirm/${dose.id}/"'), 2)
+        self.assertEqual(popup_script.count('action="/reminders/snooze/${dose.id}/"'), 1)
+        self.assertIn('document.querySelector(\'meta[name="csrf-token"]\')', popup_script)
+        self.assertIn('submittedDoseForms', popup_script)
+        self.assertNotIn('form.submit(', popup_script)
+        self.assertNotIn('requestSubmit(', popup_script)
+
     def test_archive_and_restore_preserve_medicine_and_dose_history(self):
         confirm_dose_action(self.user.id, self.dose.id, 'taken')
 
@@ -1217,6 +1303,162 @@ class TwilioMedicineReminderTests(TestCase):
             values['whatsapp_enabled'] = True
             values['whatsapp_consent_at'] = self.now.replace(tzinfo=None)
         return NotificationPreferences.objects.create(user=self.user, **values)
+
+    @override_settings(TWILIO_TEST_MODE=False)
+    def test_test_sms_sends_exact_message_and_is_rate_limited(self):
+        self._enable_channel()
+        endpoint = reverse('test_medicine_reminder_sms')
+        body = "Medicine reminder: It's time to take your medicine. (Test)"
+        page = self.client.get(reverse('automatic_reminders'))
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, 'Send test SMS')
+        self.assertContains(page, 'Test browser notification')
+        self.assertEqual(page.context['t']['sms_test_body'], body)
+
+        with patch(
+            'core.reminder_views.send_message',
+            return_value=TwilioMessageResult(sid='SM' + 'f' * 32, status='queued'),
+        ) as send_mock:
+            response = self.client.post(endpoint, follow=True)
+            self.assertContains(response, 'Test SMS was accepted by Twilio.')
+            send_mock.assert_called_once_with('sms', '+919876543210', body)
+
+            response = self.client.post(endpoint, follow=True)
+            self.assertContains(response, 'once per minute')
+            self.assertEqual(send_mock.call_count, 1)
+
+        log = ReminderNotificationLog.objects.get(user=self.user)
+        self.assertTrue(log.is_test)
+        self.assertIsNone(log.reminder_id)
+        self.assertEqual(log.medicine_name, 'Test SMS')
+        self.assertEqual(log.dosage, '')
+        self.assertEqual(log.status, 'sent')
+        history = self.client.get(reverse('medicine_reminder_history'))
+        self.assertContains(history, 'Test SMS')
+        self.assertContains(history, 'Test')
+        self.assertEqual(MedicineReminder.objects.filter(user=self.user).count(), 0)
+        self.assertEqual(Medicine.objects.filter(user=self.user).count(), 0)
+        self.assertEqual(DoseRecord.objects.filter(medicine__user=self.user).count(), 0)
+        self.assertEqual(InventoryBatch.objects.filter(user=self.user).count(), 0)
+
+    def test_test_sms_requires_verified_number_and_explicit_sms_consent(self):
+        endpoint = reverse('test_medicine_reminder_sms')
+        verified_at = self.now.replace(tzinfo=None)
+        cases = (
+            (None, 'Verify a phone number'),
+            ({
+                'phone_number': '+919876543210',
+                'phone_verified_at': verified_at,
+                'sms_enabled': False,
+                'sms_consent_at': None,
+            }, 'Enable SMS and give consent'),
+            ({
+                'phone_number': '+919876543210',
+                'phone_verified_at': verified_at,
+                'sms_enabled': True,
+                'sms_consent_at': None,
+            }, 'Enable SMS and give consent'),
+        )
+
+        for preferences_values, expected_message in cases:
+            with self.subTest(preferences=preferences_values):
+                NotificationPreferences.objects.filter(user=self.user).delete()
+                if preferences_values:
+                    NotificationPreferences.objects.create(
+                        user=self.user, **preferences_values
+                    )
+                with patch('core.reminder_views.send_message') as send_mock:
+                    response = self.client.post(endpoint, follow=True)
+
+                self.assertContains(response, expected_message)
+                send_mock.assert_not_called()
+                self.assertFalse(
+                    ReminderNotificationLog.objects.filter(user=self.user).exists()
+                )
+
+    @override_settings(TWILIO_TEST_MODE=True)
+    def test_test_sms_test_mode_records_simulated_without_sending(self):
+        self._enable_channel()
+        with patch('core.reminder_views.send_message') as send_mock:
+            response = self.client.post(
+                reverse('test_medicine_reminder_sms'), follow=True
+            )
+
+        self.assertContains(response, 'no real SMS was sent')
+        send_mock.assert_not_called()
+        log = ReminderNotificationLog.objects.get(user=self.user)
+        self.assertTrue(log.is_test)
+        self.assertEqual(log.status, 'simulated')
+        self.assertFalse(log.twilio_message_sid)
+
+    @override_settings(TWILIO_TEST_MODE=False)
+    def test_test_sms_twilio_error_is_shown_and_recorded(self):
+        self._enable_channel()
+        with patch(
+            'core.reminder_views.send_message',
+            side_effect=TwilioDeliveryError(
+                'Twilio rejected this request (error 21211).', code='21211'
+            ),
+        ) as send_mock:
+            response = self.client.post(
+                reverse('test_medicine_reminder_sms'), follow=True
+            )
+
+        self.assertContains(response, 'Test SMS failed')
+        self.assertContains(response, '21211')
+        send_mock.assert_called_once()
+        log = ReminderNotificationLog.objects.get(user=self.user)
+        self.assertTrue(log.is_test)
+        self.assertEqual(log.status, 'failed')
+        self.assertEqual(log.error_code, '21211')
+        self.assertIn('Twilio rejected', log.error_message)
+
+    @override_settings(TWILIO_TEST_MODE=False)
+    def test_test_sms_uses_malayalam_body_when_selected(self):
+        self.user.language = 'ml'
+        self.user.save(update_fields=['language'])
+        self._enable_channel()
+        body = 'മരുന്ന് കഴിക്കാൻ സമയമായി. (ടെസ്റ്റ്)'
+        with patch(
+            'core.reminder_views.send_message',
+            return_value=TwilioMessageResult(sid='SM' + 'g' * 32, status='queued'),
+        ) as send_mock:
+            self.client.post(reverse('test_medicine_reminder_sms'), follow=True)
+
+        send_mock.assert_called_once_with('sms', '+919876543210', body)
+        log = ReminderNotificationLog.objects.get(user=self.user)
+        self.assertTrue(log.is_test)
+
+    @override_settings(TWILIO_TEST_MODE=False)
+    def test_test_sms_endpoint_requires_post_and_csrf(self):
+        self._enable_channel()
+        endpoint = reverse('test_medicine_reminder_sms')
+        self.assertEqual(self.client.get(endpoint).status_code, 405)
+
+        csrf_client = Client(enforce_csrf_checks=True)
+        csrf_client.force_login(self.user)
+        page = csrf_client.get(reverse('automatic_reminders'))
+        self.assertEqual(page.status_code, 200)
+        csrf_token = csrf_client.cookies['csrftoken'].value
+
+        with patch(
+            'core.reminder_views.send_message',
+            return_value=TwilioMessageResult(sid='SM' + 'h' * 32, status='queued'),
+        ) as send_mock:
+            rejected = csrf_client.post(endpoint)
+            self.assertEqual(rejected.status_code, 403)
+            self.assertFalse(ReminderNotificationLog.objects.filter(user=self.user).exists())
+            accepted = csrf_client.post(
+                endpoint,
+                HTTP_X_CSRFTOKEN=csrf_token,
+                follow=True,
+            )
+
+        self.assertContains(accepted, 'Test SMS was accepted by Twilio.')
+        send_mock.assert_called_once()
+        self.assertTrue(
+            ReminderNotificationLog.objects.get(user=self.user).is_test
+        )
 
     def test_dashboard_create_pause_resume_delete_and_user_isolation(self):
         due_reminder = self._create_reminder()

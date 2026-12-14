@@ -42,6 +42,30 @@ from core.models import (
 from core.scheduler import ensure_daily_dose_records
 from core.time_utils import india_now_naive, india_today
 
+
+def display_dose_status(dose, now=None):
+    """Return a presentation label; never mutate the stored dose status."""
+    if dose.status == 'taken':
+        return 'taken'
+    if dose.status == 'not_taken':
+        return 'skipped'
+    if dose.status in ('missed', 'unacknowledged'):
+        return 'missed'
+    now = now or india_now_naive()
+    scheduled = datetime.combine(dose.scheduled_date, datetime.strptime(dose.scheduled_time, '%H:%M').time())
+    delta = (scheduled - now).total_seconds()
+    if delta > 30 * 60:
+        return 'upcoming'
+    if delta >= -30 * 60:
+        return 'due_now'
+    return 'overdue'
+
+
+def add_display_status(doses, now=None):
+    for dose in doses:
+        dose.display_status = display_dose_status(dose, now)
+    return doses
+
 logger = logging.getLogger(__name__)
 OCR_REVIEW_CONFIDENCE_THRESHOLD = 80.0
 
@@ -146,6 +170,7 @@ def dashboard(request):
     )
 
     total_doses = len(today_doses)
+    add_display_status(today_doses)
     completed_doses = sum(1 for d in today_doses if d.status == 'taken')
     pending_doses = sum(1 for d in today_doses if d.status == 'pending')
     missed_doses = sum(1 for d in today_doses if d.status in ('missed', 'unacknowledged'))
@@ -328,7 +353,7 @@ def prescription_upload(request):
         )
         crop_dir = os.path.join(settings.MEDIA_ROOT, 'prescriptions', 'crops')
         try:
-            with tempfile.TemporaryDirectory() as temp_dir:
+            with tempfile.TemporaryDirectory(dir=settings.TEMP_DIR) as temp_dir:
                 local_image_path = Path(temp_dir, f'prescription{Path(rx.image.name).suffix}')
                 with rx.image.open('rb') as stored_image, local_image_path.open('wb') as local_image:
                     shutil.copyfileobj(stored_image, local_image)
@@ -961,6 +986,7 @@ def reminders_index(request):
         .select_related('medicine')
         .order_by('scheduled_time')
     )
+    doses = add_display_status(list(doses))
     return render(request, 'reminders/index.html', {'doses': doses, 'today': today})
 
 

@@ -15,6 +15,7 @@ uploads/*
 !uploads/.gitkeep
 instance/
 .pytest_cache/
+.tmp/
 .coverage
 htmlcov/
 .neon

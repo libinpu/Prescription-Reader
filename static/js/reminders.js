@@ -1,5 +1,18 @@
 (function () {
     const shownDoseIds = new Set();
+    const submittedDoseForms = new WeakSet();
+
+    document.addEventListener('submit', function (event) {
+        const form = event.target;
+        if (!(form instanceof HTMLFormElement)) return;
+        const actionPath = new URL(form.action, window.location.href).pathname;
+        if (!/^\/reminders\/(confirm|snooze)\/\d+\/$/.test(actionPath)) return;
+        if (submittedDoseForms.has(form)) {
+            event.preventDefault();
+            return;
+        }
+        submittedDoseForms.add(form);
+    }, true);
 
     function speakReminder(medicineName, dosage, lang) {
         if (!('speechSynthesis' in window)) return;
@@ -27,10 +40,10 @@
         window.speechSynthesis.speak(utterance);
     }
 
-    function showBrowserNotification(medicineName, dosage, scheduledTime, labels) {
+    function showBrowserNotification(medicineName, dosage, scheduledTime, labels, bodyOverride) {
         if (!('Notification' in window)) return;
         if (Notification.permission === 'granted') {
-            const body = labels.reminderBody
+            const body = bodyOverride || labels.reminderBody
                 .replace('{time}', scheduledTime)
                 .replace('{medicine}', medicineName)
                 .replace('{dosage}', dosage);
@@ -38,7 +51,9 @@
                 body,
                 tag: `dose-${medicineName}-${scheduledTime}`
             });
+            return true;
         }
+        return false;
     }
 
     function renderInAppBanner(dueList, lang) {
@@ -77,17 +92,17 @@
                     </div>
                     <div class="d-flex flex-wrap gap-2">
                         <form method="POST" action="/reminders/confirm/${dose.id}/">
-                            <input type="hidden" name="csrf_token" value="${csrfToken}">
+                            <input type="hidden" name="csrfmiddlewaretoken" value="${csrfToken}">
                             <input type="hidden" name="action" value="taken">
                             <button type="submit" class="btn btn-taken px-4">${labels.taken}</button>
                         </form>
                         <form method="POST" action="/reminders/confirm/${dose.id}/">
-                            <input type="hidden" name="csrf_token" value="${csrfToken}">
+                            <input type="hidden" name="csrfmiddlewaretoken" value="${csrfToken}">
                             <input type="hidden" name="action" value="not_taken">
                             <button type="submit" class="btn btn-not-taken px-4">${labels.skipped}</button>
                         </form>
                         <form method="POST" action="/reminders/snooze/${dose.id}/">
-                            <input type="hidden" name="csrf_token" value="${csrfToken}">
+                            <input type="hidden" name="csrfmiddlewaretoken" value="${csrfToken}">
                             <button type="submit" class="btn btn-outline-secondary btn-elder-lg">${labels.snooze}</button>
                         </form>
                     </div>
@@ -123,8 +138,42 @@
     };
 
     window.requestNotificationPermission = function () {
-        if ('Notification' in window && Notification.permission === 'default') {
-            Notification.requestPermission();
+        if (!('Notification' in window)) return Promise.resolve('unsupported');
+        if (Notification.permission === 'default') return Notification.requestPermission();
+        return Promise.resolve(Notification.permission);
+    };
+
+    window.testBrowserNotification = async function () {
+        const controls = document.getElementById('reminder-test-controls');
+        const result = document.getElementById('browserNotificationTestResult');
+        if (!controls || !result) return;
+
+        if (!('Notification' in window)) {
+            result.textContent = controls.dataset.browserTestUnsupported;
+            return;
+        }
+
+        try {
+            const permission = await window.requestNotificationPermission();
+            if (permission !== 'granted') {
+                result.textContent = permission === 'denied'
+                    ? controls.dataset.browserTestBlocked
+                    : controls.dataset.browserTestNotGranted;
+                return;
+            }
+
+            const shown = showBrowserNotification(
+                '',
+                '',
+                'test',
+                { reminderTitle: controls.dataset.notificationTitle },
+                controls.dataset.testMessage
+            );
+            result.textContent = shown
+                ? controls.dataset.browserTestSuccess
+                : controls.dataset.browserTestBlocked;
+        } catch (error) {
+            result.textContent = controls.dataset.browserTestBlocked;
         }
     };
 

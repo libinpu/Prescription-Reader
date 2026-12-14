@@ -30,8 +30,13 @@ from core.reminder_services import (
     update_notification_preferences,
     verify_phone_number,
 )
+from core.translations import TRANSLATIONS
 from core.time_utils import india_now, india_now_naive
-from core.twilio_service import validate_twilio_signature
+from core.twilio_service import (
+    TwilioDeliveryError,
+    send_message,
+    validate_twilio_signature,
+)
 
 
 def _reminder_matches_date(reminder, target_date):
@@ -133,6 +138,95 @@ def reminder_dashboard(request):
         'notification_preferences': preferences,
         'test_mode': settings.TWILIO_TEST_MODE,
     })
+
+
+@login_required
+@require_POST
+def test_medicine_reminder_sms(request):
+    language = request.user.language if request.user.language in TRANSLATIONS else 'en'
+    text = TRANSLATIONS[language]
+    now = india_now_naive()
+
+    with transaction.atomic():
+        preferences = NotificationPreferences.objects.select_for_update().filter(
+            user_id=request.user.id
+        ).first()
+        if not preferences or not preferences.phone_number or not preferences.phone_verified_at:
+            messages.error(request, text['test_sms_needs_verified_phone'])
+            return redirect('automatic_reminders')
+        if not preferences.sms_enabled or not preferences.sms_consent_at:
+            messages.error(request, text['test_sms_needs_consent'])
+            return redirect('automatic_reminders')
+        if ReminderNotificationLog.objects.filter(
+            user_id=request.user.id,
+            channel='sms',
+            is_test=True,
+            attempted_at__gte=now - timedelta(minutes=1),
+        ).exists():
+            messages.error(request, text['test_sms_rate_limited'])
+            return redirect('automatic_reminders')
+
+        log = ReminderNotificationLog.objects.create(
+            user_id=request.user.id,
+            medicine_name='Test SMS',
+            dosage='',
+            occurrence_at=now,
+            channel='sms',
+            status='simulated' if settings.TWILIO_TEST_MODE else 'sending',
+            is_test=True,
+            attempted_at=now,
+            updated_at=now,
+        )
+        phone_number = preferences.phone_number
+
+    if settings.TWILIO_TEST_MODE:
+        messages.info(request, text['test_sms_test_mode'])
+        return redirect('automatic_reminders')
+
+    try:
+        result = send_message('sms', phone_number, text['sms_test_body'])
+    except TwilioDeliveryError as exc:
+        log.status = 'unknown' if exc.unknown else 'failed'
+        log.error_code = exc.code[:30]
+        log.error_message = str(exc)[:255]
+        log.updated_at = india_now_naive()
+        log.save(update_fields=[
+            'status', 'error_code', 'error_message', 'updated_at',
+        ])
+        messages.error(request, f"{text['test_sms_failed']}: {log.error_message}")
+        return redirect('automatic_reminders')
+
+    provider_status = result.status.lower()
+    if provider_status in {'delivered', 'read'}:
+        log.status = 'delivered'
+    elif provider_status in {'queued', 'accepted', 'sending', 'sent'}:
+        log.status = 'sent'
+    elif provider_status in {'failed', 'undelivered', 'canceled'}:
+        log.status = 'failed'
+        log.error_message = 'Twilio reported that this message was not delivered.'
+    else:
+        log.status = 'unknown'
+        log.error_message = 'Twilio returned an unrecognized delivery status.'
+    log.twilio_message_sid = result.sid
+    log.provider_status = provider_status[:30]
+    log.error_code = result.error_code[:30]
+    log.updated_at = india_now_naive()
+    log.save(update_fields=[
+        'status',
+        'twilio_message_sid',
+        'provider_status',
+        'error_code',
+        'error_message',
+        'updated_at',
+    ])
+
+    if log.status in {'sent', 'delivered'}:
+        messages.success(request, text['test_sms_sent'])
+    elif log.status == 'unknown':
+        messages.error(request, text['test_sms_unknown'])
+    else:
+        messages.error(request, f"{text['test_sms_failed']}: {log.error_message}")
+    return redirect('automatic_reminders')
 
 
 def _linked_medicine_is_active(reminder, user_id):

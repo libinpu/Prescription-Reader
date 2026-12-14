@@ -29,6 +29,30 @@
 <div class="alert alert-info">SMS consent is off. Enable SMS in Phone &amp; consent settings to receive SMS reminders.</div>
 {% endif %}
 
+<section class="card-clean p-3 p-md-4 mb-4"
+         id="reminder-test-controls"
+         data-test-message="{{ t.sms_test_body }}"
+         data-notification-title="{{ t.reminder_title }}"
+         data-browser-test-success="{{ t.browser_test_success }}"
+         data-browser-test-blocked="{{ t.browser_test_blocked }}"
+         data-browser-test-not-granted="{{ t.browser_test_not_granted }}"
+         data-browser-test-unsupported="{{ t.browser_test_unsupported }}">
+    <h4 class="fw-bold mb-1">{{ t.test_notifications }}</h4>
+    <p class="text-muted">{{ t.test_sms_description }}</p>
+    <div class="d-flex flex-wrap gap-2">
+        <form method="post" action="{% url 'test_medicine_reminder_sms' %}">
+            {% csrf_token %}
+            <button type="submit" class="btn btn-primary-teal">
+                <i class="bi bi-chat-dots me-1" aria-hidden="true"></i>{{ t.send_test_sms }}
+            </button>
+        </form>
+        <button type="button" class="btn btn-outline-primary" onclick="testBrowserNotification()">
+            <i class="bi bi-bell me-1" aria-hidden="true"></i>{{ t.test_browser_notification }}
+        </button>
+    </div>
+    <p id="browserNotificationTestResult" class="small text-muted mt-3 mb-0" role="status" aria-live="polite">{{ t.browser_test_help }}</p>
+</section>
+
 <div class="card-clean p-3 p-md-4 mb-4">
     <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
         <div>

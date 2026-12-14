@@ -1,4 +1,5 @@
-from core.models import Notification
+from core.models import DoseRecord, Notification
+from core.time_utils import india_today
 from core.translations import TRANSLATIONS
 
 
@@ -69,6 +70,13 @@ def inject_globals(request):
     if request.user.is_authenticated:
         unread_count = Notification.objects.filter(recipient=request.user, is_read=False).count()
 
+    attention_count = 0
+    if request.user.is_authenticated and not request.user.is_caregiver:
+        attention_count = DoseRecord.objects.filter(
+            user=request.user, scheduled_date=india_today(), status__in=('pending', 'missed', 'unacknowledged'),
+            medicine__is_active=True, medicine__is_archived=False,
+        ).count()
+
     route_name = getattr(getattr(request, 'resolver_match', None), 'url_name', None)
     title_key = PAGE_TITLE_KEYS.get(route_name, 'app_name')
     return {
@@ -76,4 +84,5 @@ def inject_globals(request):
         'current_lang': lang,
         'page_title': TRANSLATIONS[lang].get(title_key, TRANSLATIONS[lang]['app_name']),
         'unread_notifications_count': unread_count,
+        'attention_dose_count': attention_count,
     }

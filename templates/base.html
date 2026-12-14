@@ -126,6 +126,9 @@
         {% endfor %}
     {% endif %}
     {% if user.is_authenticated and user.is_elderly %}
+        {% if request.resolver_match.url_name != 'dashboard' %}
+            {% if attention_dose_count %}<div class="alert alert-warning py-2 mb-3" role="status"><strong>{{ attention_dose_count }} medicines need attention</strong> - <a href="{% url 'dashboard' %}">View</a></div>{% endif %}
+        {% else %}
         <div id="live-reminder-container"
             data-label-scheduled="{{ t.scheduled_time }}"
             data-label-instructions="{{ t.instructions }}"
@@ -138,6 +141,7 @@
             data-food-after="{{ t.after_food }}"
             data-food-with="{{ t.with_food }}"
             data-food-any="{{ t.any_time }}"></div>
+        {% endif %}
     {% endif %}
     {% block content %}{% endblock %}
 </main>

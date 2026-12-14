@@ -528,6 +528,15 @@ def _prescription_time_suggestion(frequency):
     return suggestion
 
 
+def _sms_reminder_eligibility(user):
+    preferences = NotificationPreferences.objects.filter(user=user).first()
+    if not preferences or not preferences.phone_number or not preferences.phone_verified_at:
+        return preferences, 'a verified phone number is required'
+    if not preferences.sms_enabled or not preferences.sms_consent_at or preferences.sms_revoked_at:
+        return preferences, 'SMS consent is required'
+    return preferences, ''
+
+
 @login_required
 def prescription_verify(request, rx_id):
     from core.medicine_matcher import match_medicine_candidates
@@ -595,7 +604,7 @@ def prescription_verify(request, rx_id):
                 user=request.user,
             )
             if rx.processing_status == 'verified':
-                messages.info(request, 'This prescription has already been confirmed.')
+                messages.info(request, 'No SMS reminders created because: this prescription was already confirmed.')
                 return redirect('medicines_index')
 
             submitted_fields = (
@@ -739,19 +748,20 @@ def prescription_verify(request, rx_id):
                 row['send_sms_reminders'] == 'on' for row in validated_rows
             )
             preferences = None
+            sms_skip_reason = 'SMS reminders were not selected'
             if wants_sms_reminders:
                 preferences = NotificationPreferences.objects.select_for_update().filter(
                     user=request.user
                 ).first()
-            can_create_sms_reminders = bool(
-                preferences
-                and preferences.phone_number
-                and preferences.phone_verified_at
-                and preferences.sms_enabled
-                and preferences.sms_consent_at
-                and not preferences.sms_revoked_at
-            )
+                if not preferences or not preferences.phone_number or not preferences.phone_verified_at:
+                    sms_skip_reason = 'a verified phone number is required'
+                elif not preferences.sms_enabled or not preferences.sms_consent_at or preferences.sms_revoked_at:
+                    sms_skip_reason = 'SMS consent is required'
+                else:
+                    sms_skip_reason = ''
+            can_create_sms_reminders = wants_sms_reminders and not sms_skip_reason
 
+            created_sms_count = 0
             for row in validated_rows:
                 medicine = Medicine.objects.create(
                     user=request.user,
@@ -812,6 +822,7 @@ def prescription_verify(request, rx_id):
                             instructions=medicine.food_instruction,
                             notification_type='sms',
                         )
+                        created_sms_count += 1
 
             rx.processing_status = 'verified'
             rx.save(update_fields=['processing_status'])
@@ -825,15 +836,21 @@ def prescription_verify(request, rx_id):
             )
 
         messages.success(request, f'{len(validated_rows)} verified medicine(s) added to your schedule.')
-        if wants_sms_reminders and not can_create_sms_reminders:
-            messages.info(
-                request,
-                format_html(
-                    'SMS reminders were not created. Verify your number and enable SMS consent in '
-                    '<a href="{}">Phone &amp; consent</a>.',
-                    reverse('notification_preferences'),
-                ),
+        if created_sms_count:
+            messages.success(request, f'{created_sms_count} SMS reminders created')
+        else:
+            _, current_eligibility_reason = _sms_reminder_eligibility(request.user)
+            reason = sms_skip_reason if wants_sms_reminders else (
+                current_eligibility_reason or 'SMS reminders were not selected'
             )
+            if wants_sms_reminders and sms_skip_reason:
+                link = format_html('<a href="{}">Phone &amp; consent</a>', reverse('notification_preferences'))
+                messages.info(request, format_html('No SMS reminders created because: {}. Update {}.', sms_skip_reason, link))
+            elif current_eligibility_reason:
+                link = format_html('<a href="{}">Phone &amp; consent</a>', reverse('notification_preferences'))
+                messages.info(request, format_html('No SMS reminders created because: {}. Update {}.', reason, link))
+            else:
+                messages.info(request, f'No SMS reminders created because: {reason}.')
         return redirect('medicines_index')
 
     rx = get_object_or_404(Prescription, id=rx_id, user=request.user)
@@ -841,8 +858,11 @@ def prescription_verify(request, rx_id):
         messages.info(request, 'This prescription has already been confirmed.')
         return redirect('medicines_index')
 
+    preferences, eligibility_reason = _sms_reminder_eligibility(request.user)
+    sms_reminder_default = not eligibility_reason
     rows = []
     for index, candidate in enumerate(candidates):
+        suggestion = _prescription_time_suggestion(candidate['frequency'])
         rows.append(build_row({
             'medicine_name': candidate['medicine_name'],
             'dosage': candidate['dosage'],
@@ -853,11 +873,11 @@ def prescription_verify(request, rx_id):
             'units_per_dose': '',
             'stock_expiry_date': '',
             'food_instruction': candidate['food_instruction'],
-            'morning_time': '',
-            'afternoon_time': '',
-            'night_time': '',
+            'morning_time': suggestion['morning_time'] if suggestion else '',
+            'afternoon_time': suggestion['afternoon_time'] if suggestion else '',
+            'night_time': suggestion['night_time'] if suggestion else '',
             'additional_instructions': '',
-            'send_sms_reminders': 'off',
+            'send_sms_reminders': 'on' if sms_reminder_default else 'off',
         }, index, 'ocr'))
 
     return render(request, 'prescriptions/verify.html', {
@@ -866,6 +886,8 @@ def prescription_verify(request, rx_id):
         'general_errors': [],
         'ocr_meta': ocr_meta,
         'stock_unit_choices': InventoryBatch.UNIT_CHOICES,
+        'sms_reminder_default': sms_reminder_default,
+        'sms_reminder_eligibility_reason': eligibility_reason,
     })
 
 
@@ -933,7 +955,48 @@ def medicines_detail(request, med_id):
     units_error = ''
 
     if request.method == 'POST':
-        if action == 'add_stock' and add_form.is_valid():
+        if action == 'create_schedule_reminders':
+            if medicine.is_archived or not medicine.is_active:
+                messages.info(request, 'No SMS reminders created because: the medicine is archived or inactive.')
+            elif medicine.end_date and medicine.end_date < india_today():
+                messages.info(request, 'No SMS reminders created because: the medicine schedule has ended.')
+            else:
+                preferences, reason = _sms_reminder_eligibility(request.user)
+                if reason:
+                    settings_link = format_html('<a href="{}">Phone &amp; consent</a>', reverse('notification_preferences'))
+                    messages.info(request, format_html('No SMS reminders created because: {}. Update {}.', reason, settings_link))
+                else:
+                    schedules = medicine.schedules.filter(reminder_enabled=True).order_by('scheduled_time', 'id')
+                    if not schedules.exists():
+                        messages.info(request, 'No SMS reminders created because: no medicine times are scheduled.')
+                    else:
+                        existing_times = set(medicine.sms_reminders.filter(
+                            user=request.user, is_deleted=False,
+                        ).values_list('reminder_time', flat=True))
+                        created_count = 0
+                        for schedule in schedules:
+                            reminder_time = datetime.strptime(str(schedule.scheduled_time)[:5], '%H:%M').time()
+                            if reminder_time in existing_times:
+                                continue
+                            MedicineReminder.objects.create(
+                                user=request.user,
+                                medicine=medicine,
+                                medicine_name=medicine.medicine_name,
+                                dosage=medicine.dosage,
+                                reminder_time=reminder_time,
+                                start_date=max(medicine.start_date, india_today()),
+                                end_date=medicine.end_date,
+                                instructions=medicine.food_instruction,
+                                notification_type='sms',
+                            )
+                            existing_times.add(reminder_time)
+                            created_count += 1
+                        if created_count:
+                            messages.success(request, f'{created_count} SMS reminders created')
+                        else:
+                            messages.info(request, 'No SMS reminders created because: reminders already exist for every scheduled time.')
+            return redirect('medicines_detail', med_id=medicine.id)
+        elif action == 'add_stock' and add_form.is_valid():
             if unit_values and add_form.cleaned_data['unit'] not in unit_values:
                 add_form.add_error('unit', 'Use the same unit as the medicine’s existing batches.')
             else:

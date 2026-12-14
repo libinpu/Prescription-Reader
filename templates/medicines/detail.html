@@ -7,6 +7,14 @@
 </header>
 
 <section class="card-clean p-4 mb-4">
+    <h2 class="h4">SMS reminders</h2>
+    {% if med.sms_reminders.all %}<ul>{% for reminder in med.sms_reminders.all %}{% if not reminder.is_deleted %}<li>{{ reminder.reminder_time|time:'H:i' }}{% if reminder.is_paused %} (paused){% endif %}</li>{% endif %}{% empty %}<li>No reminders linked.</li>{% endfor %}</ul>{% else %}<p>No reminders linked.</p>{% endif %}
+    {% if med.is_active and not med.is_archived %}
+    <form method="post">{% csrf_token %}<input type="hidden" name="action" value="create_schedule_reminders"><button class="btn btn-outline-primary" type="submit">Create reminders from schedule</button></form>
+    {% else %}<p class="mb-0">Reminders are unavailable while this medicine is inactive or archived.</p>{% endif %}
+</section>
+
+<section class="card-clean p-4 mb-4">
     <h2 class="h4">Current stock</h2>
     {% if stock_by_unit %}
         <ul>{% for stock in stock_by_unit %}<li>{{ stock.total|floatformat:-3 }} {{ stock.unit }}</li>{% endfor %}</ul>

@@ -1701,6 +1701,58 @@ class MedicineInventoryTests(TestCase):
         self.client.force_login(self.other_user)
         self.assertEqual(self.client.get(reverse('medicines_detail', args=[medicine.id])).status_code, 404)
 
+    def test_confirmed_prescription_creates_reminders_for_verified_consented_user(self):
+        prescription = Prescription.objects.create(
+            user=self.user, image='prescriptions/test-reminders.png',
+            original_filename='test-reminders.png',
+            extracted_text='Tab. Betaloc 100 mg 1-0-1 after food',
+            processing_status='processed',
+        )
+        NotificationPreferences.objects.create(
+            user=self.user, phone_number='+919876543210',
+            phone_verified_at=india_now_naive(), sms_enabled=True,
+            sms_consent_at=india_now_naive(),
+        )
+        review = self.client.get(reverse('prescription_verify', args=[prescription.id]))
+        self.assertTrue(review.context['sms_reminder_default'])
+        self.assertEqual(review.context['rows'][0]['morning_time'], '08:00')
+        self.assertEqual(review.context['rows'][0]['night_time'], '21:00')
+        self.assertContains(review, 'Send SMS reminders for this medicine')
+        self.assertContains(review, 'data-sms-reminder-toggle checked')
+        response = self.client.post(reverse('prescription_verify', args=[prescription.id]), {
+            'medicine_name': ['Betaloc'], 'dosage': ['100 mg'], 'frequency': ['1-0-1'],
+            'duration': [''], 'quantity_received': [''], 'stock_unit': [''],
+            'units_per_dose': [''], 'stock_expiry_date': [''],
+            'food_instruction': ['after_food'], 'morning_time': ['08:00'],
+            'afternoon_time': [''], 'night_time': ['21:00'],
+            'additional_instructions': [''], 'send_sms_reminders': ['on'],
+            'row_kind': ['ocr'], 'candidate_index': ['0'],
+        }, follow=True)
+        self.assertEqual(response.status_code, 200)
+        medicine = Medicine.objects.get(user=self.user, medicine_name='Betaloc')
+        self.assertEqual(MedicineReminder.objects.filter(medicine=medicine, is_deleted=False).count(), 2)
+        self.assertTrue(any('2 SMS reminders created' == str(message) for message in response.context['messages']))
+
+    def test_existing_medicine_can_create_missing_reminders_from_schedule_once(self):
+        medicine = Medicine.objects.create(
+            user=self.user, medicine_name='Amlodipine', dosage='5 mg', frequency='1-0-1',
+            start_date=india_today(),
+        )
+        MedicineSchedule.objects.create(medicine=medicine, period_label='morning', scheduled_time='08:00')
+        MedicineSchedule.objects.create(medicine=medicine, period_label='night', scheduled_time='21:00')
+        NotificationPreferences.objects.create(
+            user=self.user, phone_number='+919876543210', phone_verified_at=india_now_naive(),
+            sms_enabled=True, sms_consent_at=india_now_naive(),
+        )
+        detail_url = reverse('medicines_detail', args=[medicine.id])
+        page = self.client.get(detail_url)
+        self.assertContains(page, 'Create reminders from schedule')
+        created_response = self.client.post(detail_url, {'action': 'create_schedule_reminders'}, follow=True)
+        self.assertEqual(MedicineReminder.objects.filter(medicine=medicine, is_deleted=False).count(), 2)
+        self.assertTrue(any('2 SMS reminders created' == str(message) for message in created_response.context['messages']))
+        self.client.post(detail_url, {'action': 'create_schedule_reminders'})
+        self.assertEqual(MedicineReminder.objects.filter(medicine=medicine, is_deleted=False).count(), 2)
+
     def test_prescription_stock_link_requires_confirmation_and_never_auto_adds(self):
         prescription = Prescription.objects.create(
             user=self.user,
@@ -1712,6 +1764,8 @@ class MedicineInventoryTests(TestCase):
         result = self.client.get(reverse('prescription_result', args=[prescription.id]))
         self.assertContains(result, 'Confirm and add to stock')
         self.assertFalse(InventoryBatch.objects.filter(user=self.user).exists())
+        review = self.client.get(reverse('prescription_verify', args=[prescription.id]))
+        self.assertFalse(review.context['sms_reminder_default'])
 
         self.client.post(reverse('prescription_verify', args=[prescription.id]), {
             'medicine_name': ['Metformin'],
@@ -2845,7 +2899,7 @@ class PrescriptionReviewSafetyTests(TestCase):
         self.assertContains(response, 'Reminder times')
         self.assertContains(response, 'Use suggested times')
         self.assertContains(response, 'Send SMS reminders for this medicine')
-        self.assertContains(response, 'name="morning_time" value=""', html=False)
+        self.assertContains(response, 'name="morning_time" value="08:00"', html=False)
         self.assertNotContains(response, 'data-sms-reminder-toggle checked')
         self.assertContains(response, 'name="quantity_received"', html=False)
         self.assertContains(response, 'name="units_per_dose"', html=False)
@@ -3098,7 +3152,7 @@ class PrescriptionReviewSafetyTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTrue(Medicine.objects.filter(prescription=self.prescription).exists())
         self.assertFalse(MedicineReminder.objects.filter(user=self.user).exists())
-        self.assertContains(response, 'SMS reminders were not created')
+        self.assertContains(response, 'No SMS reminders created because: a verified phone number is required')
         self.assertContains(response, 'Phone &amp; consent')
         self.assertContains(response, reverse('notification_preferences'))
 
@@ -3118,7 +3172,7 @@ class PrescriptionReviewSafetyTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTrue(Medicine.objects.filter(prescription=self.prescription).exists())
         self.assertFalse(MedicineReminder.objects.filter(user=self.user).exists())
-        self.assertContains(response, 'SMS reminders were not created')
+        self.assertContains(response, 'No SMS reminders created because: SMS consent is required')
         self.assertContains(response, reverse('notification_preferences'))
 
     def test_invalid_sms_time_saves_no_rows_and_preserves_entered_values(self):
@@ -3146,15 +3200,15 @@ class PrescriptionReviewSafetyTests(TestCase):
         self.assertContains(response, 'Choose at least one reminder time')
         self.assertFalse(Medicine.objects.filter(prescription=self.prescription).exists())
 
-    def test_frequency_suggestions_never_prepopulate_time_fields(self):
+    def test_frequency_suggestions_prefill_editable_time_fields(self):
         response = self.client.get(reverse('prescription_verify', args=[self.prescription.id]))
         row = response.context['rows'][0]
 
         self.assertEqual(row['time_suggestion']['morning_time'], '08:00')
         self.assertEqual(row['time_suggestion']['night_time'], '21:00')
-        self.assertEqual(row['morning_time'], '')
+        self.assertEqual(row['morning_time'], '08:00')
         self.assertEqual(row['afternoon_time'], '')
-        self.assertEqual(row['night_time'], '')
+        self.assertEqual(row['night_time'], '21:00')
 
         from core.views import _prescription_time_suggestion
         self.assertIsNone(_prescription_time_suggestion('once every other day'))

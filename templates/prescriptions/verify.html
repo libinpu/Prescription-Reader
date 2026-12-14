@@ -4,6 +4,7 @@
 <div class="card-clean p-4">
     <h2 class="fw-bold mb-2"><i class="bi bi-shield-check me-2"></i>Review Prescription</h2>
     <p class="text-muted mb-4">Compare each field with the prescription image. Missing information stays blank; do not guess a dose. Changes are saved only when you confirm.</p>
+    {% if sms_reminder_eligibility_reason %}<div class="alert alert-info" role="status">SMS reminders will be available after {{ sms_reminder_eligibility_reason }}. You can still confirm the medicine and add reminders later.</div>{% endif %}
     {% for error in general_errors %}
         <div class="alert alert-danger" role="alert">{{ error }}</div>
     {% endfor %}
@@ -153,10 +154,10 @@
                                 </select>
                                 {% if row.errors.food_instruction %}<div class="invalid-feedback d-block">{{ row.errors.food_instruction }}</div>{% endif %}
                             </div>
-                            <div class="col-12"><h4 class="h6 fw-bold mb-0">Reminder times</h4><p class="form-text mb-0">Times start blank. Frequency may suggest times, but you must choose a suggestion or enter each time yourself.</p></div>
+                            <div class="col-12"><h4 class="h6 fw-bold mb-0">Reminder times</h4><p class="form-text mb-0">Suggested times are editable. Review or change each time before confirming; unknown frequencies stay blank.</p></div>
                             <div class="col-12" data-time-suggestion>
                                 {% if row.time_suggestion %}
-                                <div class="alert alert-info py-2 mb-0"><span>Suggested only: {{ row.time_suggestion.summary }}. Review and accept or edit these times.</span> <button type="button" class="btn btn-sm btn-outline-primary" data-morning="{{ row.time_suggestion.morning_time }}" data-afternoon="{{ row.time_suggestion.afternoon_time }}" data-night="{{ row.time_suggestion.night_time }}" onclick="applyTimeSuggestion(this)">Use suggested times</button></div>
+                                <div class="alert alert-info py-2 mb-0"><span>Suggested only: {{ row.time_suggestion.summary }}. The editable time fields are pre-filled; review or change them before confirming.</span></div>
                                 {% else %}<p class="small text-muted mb-0">Frequency is not understood for a time suggestion. Enter the reminder times yourself.</p>{% endif %}
                             </div>
                             <div class="col-md-6">
@@ -263,8 +264,8 @@
                             <input type="time" name="night_time" class="form-control">
                         </div>
                         <div class="col-12">
-                            <input type="hidden" name="send_sms_reminders" value="off" data-sms-reminder-value>
-                            <label class="form-check fw-semibold"><input type="checkbox" class="form-check-input" data-sms-reminder-toggle onchange="setSmsReminderChoice(this)"> Send SMS reminders for this medicine</label>
+                            <input type="hidden" name="send_sms_reminders" value="{{ sms_reminder_default|yesno:'on,off' }}" data-sms-reminder-value>
+                            <label class="form-check fw-semibold"><input type="checkbox" class="form-check-input" data-sms-reminder-toggle {% if sms_reminder_default %}checked{% endif %} onchange="setSmsReminderChoice(this)"> Send SMS reminders for this medicine</label>
                         </div>
                         <div class="col-12">
                             <label class="form-label fw-semibold">Notes (optional)</label>
@@ -351,6 +352,11 @@ function addManualMedicineRow() {
     if (emptyMessage) emptyMessage.remove();
     const row = template.content.firstElementChild.cloneNode(true);
     container.appendChild(row);
+    const smsChoice = row.querySelector('[data-sms-reminder-toggle]');
+    if (smsChoice) {
+        smsChoice.checked = {{ sms_reminder_default|yesno:'true,false' }};
+        setSmsReminderChoice(smsChoice);
+    }
     row.querySelector('[name="frequency"]').addEventListener('input', () => refreshTimeSuggestion(row));
 }
 document.querySelectorAll('.medicine-review-row').forEach(row => {

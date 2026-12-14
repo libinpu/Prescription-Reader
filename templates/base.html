@@ -49,7 +49,6 @@
         <a class="nav-link {% if request.resolver_match.url_name == 'settings' %}active{% endif %}" href="{% url 'settings' %}">
             <i class="bi bi-gear" aria-hidden="true"></i><span>{{ t.nav_settings }}</span>
         </a>
-        <a class="nav-link {% if request.resolver_match.url_name == 'voice_assistant' %}active{% endif %}" href="{% url 'voice_assistant' %}"><i class="bi bi-mic" aria-hidden="true"></i><span>Voice assistant</span></a>
     </nav>
 </aside>
 <div class="app-main">
@@ -194,7 +193,6 @@
             <a class="nav-link" href="{% url 'caregivers_index' %}"><i class="bi bi-people" aria-hidden="true"></i>{{ t.nav_caregivers }}</a>
             <a class="nav-link" href="{% url 'automatic_reminders' %}"><i class="bi bi-chat-dots" aria-hidden="true"></i>{{ t.nav_sms_reminders }}</a>
             <a class="nav-link" href="{% url 'settings' %}"><i class="bi bi-gear" aria-hidden="true"></i>{{ t.nav_settings }}</a>
-            <a class="nav-link" href="{% url 'voice_assistant' %}"><i class="bi bi-mic" aria-hidden="true"></i>Voice assistant</a>
         </nav>
     </div>
 </div>

@@ -372,30 +372,16 @@ TRANSLATIONS = {
 }
 
 TRANSLATIONS['en'].update({
-    'voice_assistant_ready': 'Voice assistant ready. Say or press a key for help.',
-    'voice_assistant_help': 'Shortcuts. N for next medicine. R to read today’s medicines. T to mark taken with confirmation. S to mark skipped. Z to snooze. H for help.',
     'voice_read_template': 'Time to take {medicine}, {dosage}, {instruction}.',
     'voice_taken_template': '{medicine} marked as taken.',
     'voice_skipped_template': '{medicine} marked as skipped.',
     'voice_snoozed_template': '{medicine} snoozed.',
-    'voice_confirm_taken': 'Mark {medicine} as taken? Say yes or no.',
-    'voice_confirm_skipped': 'Mark {medicine} as skipped? Say yes or no.',
-    'voice_not_understood': 'I did not understand. Please say it again or press a key.',
-    'voice_opening_template': 'Opening {page} page.',
-    'voice_back': 'Going back.',
 })
 TRANSLATIONS['ml'].update({
-    'voice_assistant_ready': 'ശബ്ദ സഹായി തയ്യാറാണ്. സഹായത്തിന് പറയുകയോ ഒരു കീ അമർത്തുകയോ ചെയ്യുക.',
-    'voice_assistant_help': 'കുറുക്കുവഴികൾ. അടുത്ത മരുന്നിന് എൻ അമർത്തുക. ഇന്നത്തെ മരുന്നുകൾ വായിക്കാൻ ആർ അമർത്തുക. എടുത്തതായി രേഖപ്പെടുത്താൻ ടി അമർത്തുക; സ്ഥിരീകരണം ആവശ്യമാണ്. ഒഴിവാക്കിയതായി രേഖപ്പെടുത്താൻ എസ് അമർത്തുക. മാറ്റിവയ്ക്കാൻ ഇസഡ് അമർത്തുക. സഹായത്തിന് എച്ച് അമർത്തുക.',
     'voice_read_template': '{medicine} എന്ന മരുന്ന് കഴിക്കേണ്ട സമയമായി. അളവ് {dosage}. {instruction}.',
     'voice_taken_template': '{medicine} കഴിച്ചതായി രേഖപ്പെടുത്തി.',
     'voice_skipped_template': '{medicine} ഒഴിവാക്കിയതായി രേഖപ്പെടുത്തി.',
     'voice_snoozed_template': '{medicine} പത്ത് മിനിറ്റ് മാറ്റിവച്ചു.',
-    'voice_confirm_taken': '{medicine} എടുത്തതായി രേഖപ്പെടുത്തണോ? അതെ അല്ലെങ്കിൽ ഇല്ല എന്ന് പറയുക.',
-    'voice_confirm_skipped': '{medicine} ഒഴിവാക്കിയതായി രേഖപ്പെടുത്തണോ? അതെ അല്ലെങ്കിൽ ഇല്ല എന്ന് പറയുക.',
-    'voice_not_understood': 'മനസ്സിലായില്ല. വീണ്ടും പറയുക അല്ലെങ്കിൽ ഒരു കീ അമർത്തുക.',
-    'voice_opening_template': '{page} പേജ് തുറക്കുന്നു.',
-    'voice_back': 'മുൻ പേജിലേക്ക് പോകുന്നു.',
 })
 
 

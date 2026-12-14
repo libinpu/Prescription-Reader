@@ -804,34 +804,6 @@ def check_medicine(request):
 
 
 @login_required
-def voice_assistant(request):
-    if request.user.is_caregiver:
-        return redirect('caregiver_dashboard')
-    today = india_today()
-    ensure_daily_dose_records(request.user.id, today)
-    doses = list(DoseRecord.objects.filter(
-        user=request.user, scheduled_date=today, status='pending',
-        medicine__is_active=True, medicine__is_archived=False,
-    ).filter(Q(schedule__isnull=True) | Q(schedule__reminder_enabled=True))
-        .select_related('medicine').order_by('scheduled_time'))
-    from core.voice_commands import (
-        VOICE_COMMAND_PHRASES,
-        VOICE_CONFIRMATION_REQUIRED,
-        VOICE_NAVIGATION_LABELS,
-        VOICE_NAVIGATION_ROUTES,
-    )
-
-    return render(request, 'dashboard/voice_assistant.html', {
-        'assistant_doses': doses,
-        'today': today,
-        'voice_command_phrases': VOICE_COMMAND_PHRASES,
-        'voice_confirmation_required': VOICE_CONFIRMATION_REQUIRED,
-        'voice_navigation_urls': {key: reverse(route) for key, route in VOICE_NAVIGATION_ROUTES.items()},
-        'voice_navigation_labels': VOICE_NAVIGATION_LABELS,
-    })
-
-
-@login_required
 def medicines_schedule(request):
     meds = Medicine.objects.filter(
         user=request.user,

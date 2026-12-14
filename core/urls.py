@@ -20,7 +20,6 @@ urlpatterns = [
     path('caregiver-dashboard/', views.caregiver_dashboard, name='caregiver_dashboard'),
     path('profile/', views.profile_view, name='profile'),
     path('settings/', views.settings_view, name='settings'),
-    path('voice-assistant/', views.voice_assistant, name='voice_assistant'),
 
     path('prescriptions/', views.prescriptions_index, name='prescriptions_index'),
     path('prescriptions/upload/', views.prescription_upload, name='prescription_upload'),

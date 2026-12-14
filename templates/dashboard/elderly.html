@@ -50,7 +50,7 @@
     {% endif %}
 </section>
 
-{% if next_dose %}<section class="card-clean p-3 mb-4" aria-label="Next dose"><h2 class="h5">Next dose</h2><strong>{{ next_dose.medicine.medicine_name }}</strong> · {{ next_dose.scheduled_time }} · {{ next_dose.medicine.dosage }}</section>{% endif %}
+{% if next_dose %}<section class="card-clean p-3 mb-4" aria-label="Next dose"><h2 class="h5">Next dose</h2><strong>{{ next_dose.medicine.medicine_name }}</strong> � {{ next_dose.scheduled_time }} � {{ next_dose.medicine.dosage }}</section>{% endif %}
 
 <div class="row g-4 align-items-start">
     <section class="col-xl-8" aria-labelledby="todayTimelineTitle">
@@ -72,13 +72,13 @@
                         <span class="badge text-bg-warning dose-time-badge">{{ dose.scheduled_time }}</span>
                         <div class="dose-info">
                             <div class="dose-medicine-name">{{ dose.medicine.medicine_name }}</div>
-                            <div class="dose-details"><strong>{% if dose.display_status == 'upcoming' %}◷ Upcoming{% elif dose.display_status == 'due_now' %}⏰ Due now{% elif dose.display_status == 'overdue' %}⚠ Overdue{% elif dose.display_status == 'taken' %}✓ Taken{% elif dose.display_status == 'skipped' %}⊘ Skipped{% else %}⚠ Missed{% endif %}</strong> ·
-                                {{ dose.medicine.dosage }} ·
+                            <div class="dose-details"><strong>{% if dose.display_status == 'upcoming' %}? Upcoming{% elif dose.display_status == 'due_now' %}? Due now{% elif dose.display_status == 'overdue' %}? Overdue{% elif dose.display_status == 'taken' %}? Taken{% elif dose.display_status == 'skipped' %}? Skipped{% else %}? Missed{% endif %}</strong> �
+                                {{ dose.medicine.dosage }} �
                                 {% if dose.medicine.food_instruction == 'before_food' %}{{ t.before_food }}
                                 {% elif dose.medicine.food_instruction == 'after_food' %}{{ t.after_food }}
                                 {% elif dose.medicine.food_instruction == 'with_food' %}{{ t.with_food }}
                                 {% else %}{{ t.any_time }}{% endif %}
-                                {% if dose.medicine.additional_instructions %} · {{ dose.medicine.additional_instructions }}{% endif %}
+                                {% if dose.medicine.additional_instructions %} � {{ dose.medicine.additional_instructions }}{% endif %}
                             </div>
                         </div>
                         <div class="dose-actions">
@@ -177,7 +177,7 @@
             {% if notification_preferences.phone_verified_at %}
                 <p class="text-secondary mb-3">
                     {{ t.verified_number }}: {{ notification_preferences.phone_number }}<br>
-                    {{ t.sms }}: {% if notification_preferences.sms_enabled %}{{ t.on }}{% else %}{{ t.off }}{% endif %} ·
+                    {{ t.sms }}: {% if notification_preferences.sms_enabled %}{{ t.on }}{% else %}{{ t.off }}{% endif %} �
                     {{ t.whatsapp }}: {% if notification_preferences.whatsapp_enabled %}{{ t.on }}{% else %}{{ t.off }}{% endif %}
                 </p>
             {% else %}
@@ -197,7 +197,7 @@
                         <li class="list-group-item px-0 d-flex justify-content-between align-items-center gap-2">
                             <div class="min-w-0">
                                 <div class="fw-semibold text-break">{{ activity.medicine.medicine_name }}</div>
-                                <small class="text-secondary">{{ activity.scheduled_date|date:"d/m/Y" }} · {{ activity.scheduled_time }}</small>
+                                <small class="text-secondary">{{ activity.scheduled_date|date:"d/m/Y" }} � {{ activity.scheduled_time }}</small>
                             </div>
                             {% if activity.status == 'taken' %}
                                 <span class="badge bg-success">{{ t.status_taken }}</span>

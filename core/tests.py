@@ -478,6 +478,27 @@ class MedicineArchiveAndDoseActionTests(TestCase):
         ensure_daily_dose_records(self.user.id, self.today)
         self.dose = DoseRecord.objects.get(user=self.user, scheduled_date=self.today)
 
+    def test_display_status_boundaries_and_india_midnight(self):
+        from core.views import display_dose_status
+        from datetime import datetime
+
+        self.dose.scheduled_date = date(2026, 12, 15)
+        self.dose.scheduled_time = '08:00'
+        self.dose.status = 'pending'
+        self.assertEqual(display_dose_status(self.dose, datetime(2026, 12, 15, 7, 29)), 'upcoming')
+        self.assertEqual(display_dose_status(self.dose, datetime(2026, 12, 15, 7, 30)), 'due_now')
+        self.assertEqual(display_dose_status(self.dose, datetime(2026, 12, 15, 8, 30)), 'due_now')
+        self.assertEqual(display_dose_status(self.dose, datetime(2026, 12, 15, 8, 31)), 'overdue')
+
+        # Asia/Kolkata midnight: a 00:10 dose is upcoming before midnight,
+        # due at midnight, and overdue after the following 00:40 boundary.
+        self.dose.scheduled_date = date(2026, 12, 15)
+        self.dose.scheduled_time = '00:10'
+        self.assertEqual(display_dose_status(self.dose, datetime(2026, 12, 14, 23, 39)), 'upcoming')
+        self.assertEqual(display_dose_status(self.dose, datetime(2026, 12, 14, 23, 40)), 'due_now')
+        self.assertEqual(display_dose_status(self.dose, datetime(2026, 12, 15, 0, 40)), 'due_now')
+        self.assertEqual(display_dose_status(self.dose, datetime(2026, 12, 15, 0, 41)), 'overdue')
+
     @override_settings(CSRF_COOKIE_HTTPONLY=True)
     def test_dose_actions_accept_csrf_token_from_loaded_page(self):
         client = Client(enforce_csrf_checks=True)

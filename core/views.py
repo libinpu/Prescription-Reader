@@ -171,6 +171,19 @@ def dashboard(request):
 
     total_doses = len(today_doses)
     add_display_status(today_doses)
+    for dose in today_doses:
+        period = getattr(dose.schedule, 'period_label', '') if dose.schedule_id else ''
+        if period == 'morning':
+            dose.display_period = 'Morning'
+        elif period == 'afternoon':
+            dose.display_period = 'Afternoon'
+        elif period == 'night':
+            dose.display_period = 'Night'
+        else:
+            hour = int(dose.scheduled_time.split(':')[0])
+            dose.display_period = 'Morning' if 5 <= hour < 12 else 'Afternoon' if 12 <= hour < 17 else 'Evening' if 17 <= hour < 21 else 'Night'
+    period_order = {'Morning': 0, 'Afternoon': 1, 'Evening': 2, 'Night': 3}
+    today_doses.sort(key=lambda dose: (period_order[dose.display_period], dose.scheduled_time))
     completed_doses = sum(1 for d in today_doses if d.status == 'taken')
     pending_doses = sum(1 for d in today_doses if d.status == 'pending')
     missed_doses = sum(1 for d in today_doses if d.status in ('missed', 'unacknowledged'))
@@ -352,17 +365,16 @@ def prescription_upload(request):
             processing_status='pending',
         )
         crop_dir = os.path.join(settings.MEDIA_ROOT, 'prescriptions', 'crops')
+        local_image_path = settings.TEMP_DIR / f'prescription-{secrets.token_hex(12)}{Path(rx.image.name).suffix}'
         try:
-            with tempfile.TemporaryDirectory(dir=settings.TEMP_DIR) as temp_dir:
-                local_image_path = Path(temp_dir, f'prescription{Path(rx.image.name).suffix}')
-                with rx.image.open('rb') as stored_image, local_image_path.open('wb') as local_image:
-                    shutil.copyfileobj(stored_image, local_image)
-                ocr_result = extract_text_from_image(
-                    str(local_image_path),
-                    settings.TESSERACT_CMD,
-                    crop_dir=crop_dir,
-                    ocr_engine=settings.OCR_ENGINE,
-                )
+            with rx.image.open('rb') as stored_image, local_image_path.open('wb') as local_image:
+                shutil.copyfileobj(stored_image, local_image)
+            ocr_result = extract_text_from_image(
+                str(local_image_path),
+                settings.TESSERACT_CMD,
+                crop_dir=crop_dir,
+                ocr_engine=settings.OCR_ENGINE,
+            )
         except MemoryError:
             logger.critical('Prescription OCR exhausted process memory.', exc_info=True)
             raise
@@ -373,6 +385,11 @@ def prescription_upload(request):
                 'text': '',
                 'error': 'We could not process this prescription image. Please try another photo or enter medicines manually.',
             }
+        finally:
+            try:
+                local_image_path.unlink(missing_ok=True)
+            except OSError:
+                logger.warning('Could not remove temporary OCR image.', exc_info=True)
         rx.extracted_text = ocr_result.get('text') or ''
         rx.processing_status = 'processed' if ocr_result['success'] else 'failed'
         rx.save(update_fields=['extracted_text', 'processing_status'])

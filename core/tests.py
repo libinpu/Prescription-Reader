@@ -56,9 +56,63 @@ from core.twilio_service import (
     send_message,
     start_phone_verification,
 )
+from core.voice_commands import (
+    VOICE_COMMAND_PHRASES,
+    VOICE_CONFIRMATION_REQUIRED,
+    VOICE_NAVIGATION_ROUTES,
+    match_voice_command,
+)
 
 
 class MediCareDjangoTests(TestCase):
+    def test_voice_phrase_table_matches_english_malayalam_and_manglish_exact_phrases(self):
+        examples = {
+            'taken': ['taken', 'kazhichu', 'kazhichu poyi', 'കഴിച്ചു'],
+            'skipped': ['skipped', 'kazhichilla', 'kazhikkilla', 'കഴിച്ചില്ല'],
+            'snooze': ['snooze', 'pinne', 'kurachu kazhinju', 'പിന്നെ'],
+            'next': ['next medicine', 'adutha marunnu', 'അടുത്ത മരുന്ന്'],
+            'read': ['read today’s medicines', 'innathe marunnu', 'ഇന്നത്തെ മരുന്ന്'],
+            'help': ['help', 'sahayam', 'സഹായം'],
+            'yes': ['yes', 'athe', 'ശരി'],
+            'no': ['no', 'alla', 'വേണ്ട'],
+            'page_medicines': ['marunnu', 'marunnukal', 'മരുന്നുകൾ'],
+            'page_reminders': ['ormappeduthal', 'ഓർമ്മപ്പെടുത്തൽ'],
+            'page_history': ['charithram', 'ചരിത്രം'],
+            'page_caregivers': ['paricharakar', 'പരിചാരകർ'],
+            'page_settings': ['kramikaranam', 'ക്രമീകരണം'],
+            'page_dashboard': ['dashboard', 'home'],
+            'page_stock': ['stock'],
+            'page_sms': ['sms reminders', 'എസ്എംഎസ് ഓർമ്മപ്പെടുത്തൽ'],
+            'page_upload': ['upload prescription'],
+            'page_check_medicine': ['check my medicine', 'marunnu parishodhikkuka'],
+        }
+        for command, phrases in examples.items():
+            for phrase in phrases:
+                with self.subTest(command=command, phrase=phrase):
+                    self.assertEqual(match_voice_command(phrase), command)
+        self.assertEqual(match_voice_command('  KAZHICHU!!! '), 'taken')
+        self.assertIsNone(match_voice_command('please kazhichu'))
+        self.assertIsNone(match_voice_command('kazhichu kazhichilla'))
+        self.assertEqual(set(VOICE_COMMAND_PHRASES), set(VOICE_COMMAND_PHRASES.keys()))
+
+    def test_voice_navigation_is_a_fixed_allow_list_and_taken_needs_confirmation(self):
+        expected_routes = {
+            'page_dashboard': 'dashboard', 'page_medicines': 'medicines_index',
+            'page_reminders': 'reminders_index', 'page_history': 'history_index',
+            'page_stock': 'inventory_index', 'page_caregivers': 'caregivers_index',
+            'page_sms': 'automatic_reminders', 'page_settings': 'settings',
+            'page_upload': 'prescription_upload', 'page_check_medicine': 'check_medicine',
+        }
+        self.assertEqual(VOICE_NAVIGATION_ROUTES, expected_routes)
+        for route_name in VOICE_NAVIGATION_ROUTES.values():
+            self.assertTrue(reverse(route_name).startswith('/'))
+        self.assertIn('taken', VOICE_CONFIRMATION_REQUIRED)
+        self.assertIn('skipped', VOICE_CONFIRMATION_REQUIRED)
+        assistant_script = (settings.BASE_DIR / 'static' / 'js' / 'voice_assistant.js').read_text(encoding='utf-8')
+        self.assertIn('confirmationRequired.includes(command)', assistant_script)
+        self.assertIn('window.location.assign(url)', assistant_script)
+        self.assertNotIn('window.location.assign(rawText)', assistant_script)
+
     def test_voice_setting_accepts_and_saves_each_supported_value(self):
         self._register('Voice User', 'voice-user@example.com', '9876543291', 'secret123')
         self._login('voice-user@example.com', 'secret123')
@@ -129,7 +183,7 @@ class MediCareDjangoTests(TestCase):
         self.assertEqual(page.status_code, 200)
         self.assertContains(page, 'Voice assistant ready')
         self.assertContains(page, 'aria-live="polite"')
-        self.assertContains(page, 'data-confirm-ask=')
+        self.assertContains(page, 'data-confirm-taken=')
         self.assertContains(page, 'T: mark taken. This always asks for confirmation.')
         self.assertContains(page, 'Chrome, an internet connection')
 

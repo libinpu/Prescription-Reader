@@ -379,6 +379,10 @@ TRANSLATIONS['en'].update({
     'voice_skipped_template': '{medicine} marked as skipped.',
     'voice_snoozed_template': '{medicine} snoozed.',
     'voice_confirm_taken': 'Mark {medicine} as taken? Say yes or no.',
+    'voice_confirm_skipped': 'Mark {medicine} as skipped? Say yes or no.',
+    'voice_not_understood': 'I did not understand. Please say it again or press a key.',
+    'voice_opening_template': 'Opening {page} page.',
+    'voice_back': 'Going back.',
 })
 TRANSLATIONS['ml'].update({
     'voice_assistant_ready': 'ശബ്ദ സഹായി തയ്യാറാണ്. സഹായത്തിന് പറയുകയോ ഒരു കീ അമർത്തുകയോ ചെയ്യുക.',
@@ -388,6 +392,10 @@ TRANSLATIONS['ml'].update({
     'voice_skipped_template': '{medicine} ഒഴിവാക്കിയതായി രേഖപ്പെടുത്തി.',
     'voice_snoozed_template': '{medicine} പത്ത് മിനിറ്റ് മാറ്റിവച്ചു.',
     'voice_confirm_taken': '{medicine} എടുത്തതായി രേഖപ്പെടുത്തണോ? അതെ അല്ലെങ്കിൽ ഇല്ല എന്ന് പറയുക.',
+    'voice_confirm_skipped': '{medicine} ഒഴിവാക്കിയതായി രേഖപ്പെടുത്തണോ? അതെ അല്ലെങ്കിൽ ഇല്ല എന്ന് പറയുക.',
+    'voice_not_understood': 'മനസ്സിലായില്ല. വീണ്ടും പറയുക അല്ലെങ്കിൽ ഒരു കീ അമർത്തുക.',
+    'voice_opening_template': '{page} പേജ് തുറക്കുന്നു.',
+    'voice_back': 'മുൻ പേജിലേക്ക് പോകുന്നു.',
 })
 
 

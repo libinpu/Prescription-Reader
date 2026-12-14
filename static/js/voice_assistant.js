@@ -3,20 +3,86 @@
     if (!panel) return;
 
     const live = document.getElementById('assistantAnnouncement');
+    const heard = document.getElementById('recognisedSpeech');
     const confirmPanel = document.getElementById('takenConfirmation');
     const confirmText = document.getElementById('takenConfirmationText');
     const doses = [...document.querySelectorAll('.assistant-dose')];
-    const language = panel.dataset.language || 'off';
+    const phrases = JSON.parse(document.getElementById('voiceCommandPhrases').textContent);
+    const navigationUrls = JSON.parse(document.getElementById('voiceNavigationUrls').textContent);
+    const allPageLabels = JSON.parse(document.getElementById('voiceNavigationLabels').textContent);
+    const confirmationRequired = JSON.parse(document.getElementById('voiceConfirmationRequired').textContent);
+    let language = panel.dataset.language === 'ml' ? 'ml' : 'en';
     let selectedDose = null;
+    let pendingAction = null;
     let recognition = null;
+    let listening = false;
+
+    function normalize(text) {
+        return (text || '').normalize('NFKC').toLocaleLowerCase().trim()
+            .replace(/[\p{P}\p{S}]/gu, ' ').replace(/\s+/g, ' ').trim();
+    }
+
+    function matchCommand(text) {
+        const phrase = normalize(text);
+        const matches = Object.entries(phrases)
+            .filter(([, aliases]) => aliases.some(alias => normalize(alias) === phrase))
+            .map(([command]) => command);
+        return matches.length === 1 ? matches[0] : null;
+    }
 
     function fill(template, values) {
-        return Object.entries(values).reduce((text, [key, value]) => text.replaceAll(`{${key}}`, value || ''), template || '');
+        return Object.entries(values).reduce((text, [key, value]) => (text || '').replaceAll(`{${key}}`, value || ''), template || '');
+    }
+
+    function getVoice(lang) {
+        return new Promise(resolve => {
+            let done = false;
+            const find = () => {
+                const prefix = lang === 'ml' ? 'ml' : 'en';
+                const voice = speechSynthesis.getVoices().find(item => item.lang && item.lang.toLowerCase().startsWith(prefix));
+                if (voice && !done) {
+                    done = true;
+                    speechSynthesis.removeEventListener('voiceschanged', find);
+                    clearTimeout(timer);
+                    resolve(voice);
+                }
+            };
+            const timer = setTimeout(() => {
+                if (done) return;
+                done = true;
+                speechSynthesis.removeEventListener('voiceschanged', find);
+                resolve(speechSynthesis.getVoices().find(item => item.lang && item.lang.toLowerCase().startsWith(lang === 'ml' ? 'ml' : 'en')) || null);
+            }, 1500);
+            speechSynthesis.addEventListener('voiceschanged', find);
+            speechSynthesis.getVoices();
+        });
+    }
+
+    async function announce(text, { speak = true, after = null } = {}) {
+        live.textContent = text;
+        if (!speak || !('speechSynthesis' in window)) { if (after) after(); return; }
+        let voice = await getVoice(language);
+        let spokenText = text;
+        let spokenLang = language;
+        if (language === 'ml' && !voice) {
+            spokenText = 'Malayalam voice is not available. Install a Malayalam text-to-speech voice in your device accessibility or text-to-speech settings, then reload this page.';
+            live.textContent = spokenText;
+            voice = await getVoice('en');
+            spokenLang = 'en';
+        }
+        const utterance = new SpeechSynthesisUtterance(spokenText);
+        utterance.lang = spokenLang === 'ml' ? 'ml-IN' : 'en-IN';
+        if (voice) utterance.voice = voice;
+        utterance.onend = () => { if (after) after(); };
+        window.speechSynthesis.cancel();
+        window.speechSynthesis.speak(utterance);
+        if (after) setTimeout(after, 5000);
     }
 
     function doseSentence(dose) {
-        const time = dose.dataset.doseTime;
-        const instruction = language === 'ml' ? `${dose.dataset.doseInstruction}, ${time}` : `${dose.dataset.doseInstruction}, at ${time}`;
+        const instruction = language === 'ml'
+            ? `${dose.dataset.doseInstruction}, ${dose.dataset.doseTime}`
+            : `${dose.dataset.doseInstruction}, at ${dose.dataset.doseTime}`;
         return fill(panel.dataset.readTemplate, {
             medicine: dose.dataset.doseName,
             dosage: dose.dataset.doseDosage,
@@ -24,164 +90,164 @@
         });
     }
 
-    async function announce(text, speak = true) {
-        live.textContent = text;
-        if (!speak || !('speechSynthesis' in window)) return;
-        let selectedVoice = null;
-        if (language === 'ml') {
-            await new Promise(resolve => {
-                let done = false;
-                const finish = () => {
-                    if (done) return;
-                    selectedVoice = speechSynthesis.getVoices().find(item => item.lang?.toLowerCase().startsWith('ml')) || null;
-                    if (selectedVoice) { done = true; speechSynthesis.removeEventListener('voiceschanged', finish); clearTimeout(timeout); resolve(); }
-                };
-                const timeout = setTimeout(() => {
-                    if (!done) { done = true; speechSynthesis.removeEventListener('voiceschanged', finish); selectedVoice = speechSynthesis.getVoices().find(item => item.lang?.toLowerCase().startsWith('ml')) || null; resolve(); }
-                }, 1500);
-                speechSynthesis.addEventListener('voiceschanged', finish);
-                speechSynthesis.getVoices();
-            });
-            if (!selectedVoice) {
-                const message = 'Malayalam voice is not installed. Add a Malayalam text-to-speech voice in your device accessibility or text-to-speech settings, then reload this page.';
-                live.textContent = message;
-                const notice = new SpeechSynthesisUtterance(message);
-                notice.lang = 'en-IN';
-                speechSynthesis.speak(notice);
-                return;
-            }
-        }
-        const utterance = new SpeechSynthesisUtterance(text);
-        utterance.lang = language === 'ml' ? 'ml-IN' : 'en-IN';
-        if (selectedVoice) utterance.voice = selectedVoice;
-        window.speechSynthesis.cancel();
-        window.speechSynthesis.speak(utterance);
-    }
-
     function nextDose() {
         return selectedDose || doses[0] || null;
     }
 
     function commandNext() {
-        const currentIndex = selectedDose ? doses.indexOf(selectedDose) : -1;
-        const dose = doses[(currentIndex + 1) % doses.length];
-        if (!dose) return announce('There are no pending medicines today.');
-        selectedDose = dose;
-        dose.focus?.();
-        dose.scrollIntoView({ block: 'nearest' });
-        announce(doseSentence(dose));
+        if (!doses.length) return announce(language === 'ml' ? 'ഇന്ന് മരുന്നുകൾ ബാക്കിയില്ല.' : 'There are no pending medicines today.');
+        const index = selectedDose ? doses.indexOf(selectedDose) : -1;
+        selectedDose = doses[(index + 1) % doses.length];
+        selectedDose.focus();
+        selectedDose.scrollIntoView({ block: 'nearest' });
+        announce(doseSentence(selectedDose));
     }
 
     function commandRead() {
-        if (!doses.length) return announce('There are no pending medicines today.');
-        doses.forEach((dose, index) => setTimeout(() => {
-            announce(doseSentence(dose));
-        }, index * 4500));
+        if (!doses.length) return announce(language === 'ml' ? 'ഇന്ന് മരുന്നുകൾ ബാക്കിയില്ല.' : 'There are no pending medicines today.');
+        doses.forEach((dose, index) => setTimeout(() => announce(doseSentence(dose)), index * 5000));
     }
 
-    function commandTaken() {
+    function askForConfirmation(action) {
         const dose = nextDose();
-        if (!dose) return announce('There are no pending medicines today.');
+        if (!dose) return announce(language === 'ml' ? 'ഇന്ന് മരുന്നുകൾ ബാക്കിയില്ല.' : 'There are no pending medicines today.');
         selectedDose = dose;
-        const ask = language === 'ml'
-            ? `${dose.dataset.doseName} എടുത്തതായി രേഖപ്പെടുത്തണോ? അതെ അല്ലെങ്കിൽ ഇല്ല എന്ന് പറയുക.`
-            : `Mark ${dose.dataset.doseName} as taken? Say yes or no.`;
-        confirmText.textContent = ask;
+        pendingAction = action;
+        confirmText.textContent = fill(panel.dataset[`confirm${action === 'taken' ? 'Taken' : 'Skipped'}`], { medicine: dose.dataset.doseName });
         confirmPanel.hidden = false;
-        announce(ask);
-        confirmPanel.querySelector('#confirmTaken').focus();
+        announce(confirmText.textContent);
+        document.getElementById('confirmTaken').focus();
     }
 
     function submitAction(action) {
         const dose = nextDose();
-        if (!dose) return announce('There are no pending medicines today.');
+        if (!dose) return announce(language === 'ml' ? 'ഇന്ന് മരുന്നുകൾ ബാക്കിയില്ല.' : 'There are no pending medicines today.');
         const form = dose.querySelector(action === 'taken' ? '[data-taken-form]' : action === 'skipped' ? '[data-skip-form]' : '[data-snooze-form]');
         if (form) form.requestSubmit();
     }
 
-    function processCommand(raw) {
-        const text = raw.toLocaleLowerCase().trim().replace(/[.!?,]/g, '');
-        if (!text) return;
-        if (!confirmPanel.hidden) {
-            if (/^(yes|yeah|confirm|അതെ|ശരി)$/.test(text)) {
-                const dose = selectedDose;
-                confirmPanel.hidden = true;
-                announce(language === 'ml' ? `${dose.dataset.doseName} കഴിച്ചതായി രേഖപ്പെടുത്തി.` : `${dose.dataset.doseName} marked as taken.`, false);
-                return submitAction('taken');
-            }
-            if (/^(no|nope|cancel|ഇല്ല|വേണ്ട)$/.test(text)) {
-                confirmPanel.hidden = true;
-                selectedDose = null;
-                return announce(language === 'ml' ? 'റദ്ദാക്കി.' : 'Cancelled.');
-            }
-            return announce(language === 'ml' ? 'അതെ അല്ലെങ്കിൽ ഇല്ല എന്ന് പറയുക.' : 'Please say yes or no.');
+    function navigate(command) {
+        if (command === 'go_back') {
+            const backText = language === 'ml' ? panel.dataset.backMl : panel.dataset.backEn;
+            return announce(backText, { after: () => window.history.back() });
         }
+        const url = navigationUrls[command];
+        const page = allPageLabels[language][command];
+        if (!url || !page) return sayNotUnderstood();
+        announce(fill(panel.dataset.openingTemplate, { page }), { after: () => window.location.assign(url) });
+    }
 
-        if (/^(next medicine|next|അടുത്ത മരുന്ന്|അടുത്തത്)$/.test(text)) return commandNext();
-        if (/^(read today.?s medicines|read medicines|ഇന്നത്തെ മരുന്നുകൾ വായിക്കുക|ഇന്നത്തെ മരുന്നുകൾ)$/.test(text)) return commandRead();
-        if (/^(mark taken|taken|മരുന്ന് എടുത്തു|എടുത്തു)$/.test(text)) return commandTaken();
-        if (/^(snooze|snooze medicine|മാറ്റിവയ്ക്കുക|സ്നൂസ്)$/.test(text)) return submitAction('snooze');
-        if (/^(skipped|skip|mark skipped|ഒഴിവാക്കുക|മരുന്ന് ഒഴിവാക്കി)$/.test(text)) return submitAction('skipped');
-        if (/^(help|shortcuts|സഹായം|സഹായിക്കൂ)$/.test(text)) return announce(panel.dataset.help);
-        announce(language === 'ml' ? 'ആ കമാൻഡ് മനസ്സിലായില്ല. സഹായം ചോദിക്കുക.' : 'I did not understand that command. Say help or use the shortcut list.', false);
+    function sayNotUnderstood() {
+        announce(panel.dataset.notUnderstood);
+    }
+
+    function processCommand(rawText) {
+        heard.textContent = rawText;
+        const command = matchCommand(rawText);
+        if (!command) return sayNotUnderstood();
+
+        if (pendingAction) {
+            if (command === 'yes') return acceptConfirmation();
+            if (command === 'no') return cancelConfirmation();
+            return sayNotUnderstood();
+        }
+        if (command === 'yes' || command === 'no') return sayNotUnderstood();
+        if (confirmationRequired.includes(command)) return askForConfirmation(command);
+        if (command.startsWith('page_') || command === 'go_back') return navigate(command);
+        if (command === 'next') return commandNext();
+        if (command === 'read') return commandRead();
+        if (command === 'snooze') return submitAction('snooze');
+        if (command === 'help') return announce(panel.dataset.help);
+        return sayNotUnderstood();
+    }
+
+    function acceptConfirmation() {
+        if (!pendingAction || !selectedDose) return sayNotUnderstood();
+        const action = pendingAction;
+        const template = panel.dataset[`${action}Template`];
+        const confirmation = fill(template, { medicine: selectedDose.dataset.doseName });
+        confirmPanel.hidden = true;
+        pendingAction = null;
+        announce(confirmation, { speak: false });
+        submitAction(action);
+    }
+
+    function cancelConfirmation() {
+        pendingAction = null;
+        confirmPanel.hidden = true;
+        announce(language === 'ml' ? 'റദ്ദാക്കി.' : 'Cancelled.');
     }
 
     document.querySelectorAll('[data-command]').forEach(button => button.addEventListener('click', () => {
-        const actions = { next: commandNext, read: commandRead, taken: commandTaken, skipped: () => submitAction('skipped'), snooze: () => submitAction('snooze'), help: () => announce(panel.dataset.help) };
+        const actions = { next: commandNext, read: commandRead, taken: () => askForConfirmation('taken'), skipped: () => askForConfirmation('skipped'), snooze: () => submitAction('snooze'), help: () => announce(panel.dataset.help) };
         actions[button.dataset.command]?.();
     }));
 
     document.querySelectorAll('[data-dose-action]').forEach(button => button.addEventListener('click', () => {
         selectedDose = button.closest('.assistant-dose');
-        if (button.dataset.doseAction === 'taken') commandTaken();
+        if (button.dataset.doseAction === 'taken' || button.dataset.doseAction === 'skipped') askForConfirmation(button.dataset.doseAction);
         else submitAction(button.dataset.doseAction);
     }));
 
-    document.getElementById('confirmTaken').addEventListener('click', () => {
-        if (!selectedDose) return;
-        confirmPanel.hidden = true;
-        announce(language === 'ml' ? 'സ്ഥിരീകരിക്കുന്നു.' : 'Confirming the medicine is marked as taken.', false);
-        submitAction('taken');
-    });
-    document.getElementById('cancelTaken').addEventListener('click', () => {
-        confirmPanel.hidden = true;
-        selectedDose = null;
-        announce(language === 'ml' ? 'റദ്ദാക്കി.' : 'Cancelled.');
-    });
+    document.getElementById('confirmTaken').addEventListener('click', acceptConfirmation);
+    document.getElementById('cancelTaken').addEventListener('click', cancelConfirmation);
 
+    function switchLanguage() {
+        language = language === 'ml' ? 'en' : 'ml';
+        if (recognition) {
+            const resume = listening;
+            if (resume) recognition.stop();
+            recognition.lang = language === 'ml' ? 'ml-IN' : 'en-IN';
+            if (resume) setTimeout(() => { try { recognition.start(); } catch (_) {} }, 100);
+        }
+        announce(language === 'ml' ? 'ഭാഷ മലയാളത്തിലേക്ക് മാറ്റി.' : 'Command language switched to English.');
+    }
+
+    document.getElementById('switchRecognitionLanguage').addEventListener('click', switchLanguage);
     document.addEventListener('keydown', event => {
         if (event.altKey || event.ctrlKey || event.metaKey || /INPUT|TEXTAREA|SELECT/.test(event.target.tagName)) return;
         const key = event.key.toLowerCase();
         if (!confirmPanel.hidden) {
-            if (key === 'y') document.getElementById('confirmTaken').click();
-            if (key === 'n' || key === 'escape') document.getElementById('cancelTaken').click();
+            if (key === 'y') acceptConfirmation();
+            if (key === 'x' || key === 'escape') cancelConfirmation();
             return;
         }
-        const shortcuts = { n: commandNext, r: commandRead, t: commandTaken, s: () => submitAction('skipped'), z: () => submitAction('snooze'), h: () => announce(panel.dataset.help) };
+        const shortcuts = { n: commandNext, r: commandRead, t: () => askForConfirmation('taken'), s: () => askForConfirmation('skipped'), z: () => submitAction('snooze'), h: () => announce(panel.dataset.help), g: switchLanguage };
         if (shortcuts[key]) { event.preventDefault(); shortcuts[key](); }
     });
 
     const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     const support = document.getElementById('recognitionSupport');
+    const startButton = document.getElementById('startRecognition');
     if (!Recognition) {
-        support.textContent = 'Speech recognition is not supported here. Use the buttons or keyboard shortcuts below.';
+        support.textContent = language === 'ml' ? 'സംസാര തിരിച്ചറിയൽ ലഭ്യമല്ല. ബട്ടണുകളും കീബോർഡ് കുറുക്കുവഴികളും ഉപയോഗിക്കുക.' : 'Speech recognition is not supported here. Use the buttons or keyboard shortcuts below.';
     } else {
         recognition = new Recognition();
         recognition.lang = language === 'ml' ? 'ml-IN' : 'en-IN';
         recognition.continuous = true;
         recognition.interimResults = false;
         recognition.onresult = event => processCommand(event.results[event.results.length - 1][0].transcript);
-        recognition.onerror = event => announce(`Speech recognition error: ${event.error}. Use the buttons or keyboard shortcuts.`, false);
-        document.getElementById('startRecognition').addEventListener('click', () => {
-            try { recognition.start(); support.textContent = 'Listening. Chrome needs microphone permission and an internet connection.'; }
-            catch (_) { support.textContent = 'Speech recognition is already listening.'; }
+        recognition.onerror = () => sayNotUnderstood();
+        recognition.onend = () => {
+            if (listening) setTimeout(() => { try { recognition.start(); } catch (_) {} }, 150);
+            else startButton.textContent = language === 'ml' ? 'ശബ്ദ കമാൻഡുകൾ തുടങ്ങുക' : 'Start voice commands';
+        };
+        startButton.addEventListener('click', () => {
+            listening = !listening;
+            if (listening) {
+                recognition.lang = language === 'ml' ? 'ml-IN' : 'en-IN';
+                try { recognition.start(); } catch (_) {}
+                startButton.textContent = language === 'ml' ? 'നിർത്തുക' : 'Stop listening';
+                support.textContent = language === 'ml' ? 'കേൾക്കുന്നു. മൈക്രോഫോൺ അനുമതി ആവശ്യമാണ്.' : 'Listening. Chrome needs microphone permission and an internet connection.';
+            } else recognition.stop();
         });
     }
 
     const flash = document.querySelector('main .alert-success, main .alert-warning, main .alert-info');
-    const flashMatch = flash?.textContent.match(/(?:Marked|Snoozed)\s+(.+?)(?:\s+as\s+(TAKEN|SKIPPED)|\s+for\s+10 minutes)/i);
+    const flashText = flash?.textContent || '';
+    const flashMatch = flashText.match(/(?:Marked|Snoozed)\s+(.+?)(?:\s+as\s+(TAKEN|SKIPPED)|\s+for\s+10 minutes)/i);
     if (flashMatch) {
-        const action = /Snoozed/i.test(flash.textContent) ? 'snoozed' : flashMatch[2]?.toLowerCase() === 'skipped' ? 'skipped' : 'taken';
+        const action = /Snoozed/i.test(flashText) ? 'snoozed' : flashMatch[2]?.toLowerCase() || 'taken';
         announce(fill(panel.dataset[`${action}Template`], { medicine: flashMatch[1] }));
-    } else announce(panel.dataset.ready, true);
+    } else announce(panel.dataset.ready);
 })();

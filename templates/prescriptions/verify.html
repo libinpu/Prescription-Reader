@@ -120,6 +120,29 @@
                                     <div class="form-text">Review the OCR reading. Leave blank if no duration is prescribed; none is assumed.</div>
                                 {% endif %}
                             </div>
+                            <div class="col-12"><h4 class="h6 fw-bold mb-0">Stock (optional)</h4><p class="form-text mb-0">Enter only the stock physically received. These fields are not read or guessed from the prescription.</p></div>
+                            <div class="col-md-6">
+                                <label class="form-label fw-semibold">Quantity received</label>
+                                <input type="number" name="quantity_received" min="0.001" step="0.001" value="{{ row.quantity_received }}" class="form-control {% if row.errors.quantity_received %}is-invalid{% endif %}">
+                                {% if row.errors.quantity_received %}<div class="invalid-feedback d-block">{{ row.errors.quantity_received }}</div>{% endif %}
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label fw-semibold">Unit</label>
+                                <select name="stock_unit" class="form-select {% if row.errors.stock_unit %}is-invalid{% endif %}">
+                                    <option value="">Choose unit</option>{% for value, label in stock_unit_choices %}<option value="{{ value }}" {% if row.stock_unit == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
+                                </select>
+                                {% if row.errors.stock_unit %}<div class="invalid-feedback d-block">{{ row.errors.stock_unit }}</div>{% endif %}
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label fw-semibold">Units per dose (optional)</label>
+                                <input type="number" name="units_per_dose" min="0.001" step="0.001" value="{{ row.units_per_dose }}" class="form-control {% if row.errors.units_per_dose %}is-invalid{% endif %}">
+                                {% if row.errors.units_per_dose %}<div class="invalid-feedback d-block">{{ row.errors.units_per_dose }}</div>{% endif %}
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label fw-semibold">Expiry date (optional)</label>
+                                <input type="date" name="stock_expiry_date" value="{{ row.stock_expiry_date }}" class="form-control {% if row.errors.stock_expiry_date %}is-invalid{% endif %}">
+                                {% if row.errors.stock_expiry_date %}<div class="invalid-feedback d-block">{{ row.errors.stock_expiry_date }}</div>{% endif %}
+                            </div>
                             <div class="col-md-6">
                                 <label class="form-label fw-semibold">Food instruction</label>
                                 <select name="food_instruction" class="form-select {% if row.errors.food_instruction %}is-invalid{% endif %}">
@@ -211,6 +234,11 @@
                             <input type="text" name="duration" maxlength="100" class="form-control" placeholder="e.g. 10 days, 2 weeks, 1 month">
                             <div class="form-text">Leave blank if no duration is prescribed; none is assumed.</div>
                         </div>
+                        <div class="col-12"><h4 class="h6 fw-bold mb-0">Stock (optional)</h4><p class="form-text mb-0">Enter only the stock physically received. These fields are not read or guessed from the prescription.</p></div>
+                        <div class="col-md-6"><label class="form-label fw-semibold">Quantity received</label><input type="number" name="quantity_received" min="0.001" step="0.001" class="form-control"></div>
+                        <div class="col-md-6"><label class="form-label fw-semibold">Unit</label><select name="stock_unit" class="form-select"><option value="">Choose unit</option>{% for value, label in stock_unit_choices %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></div>
+                        <div class="col-md-6"><label class="form-label fw-semibold">Units per dose (optional)</label><input type="number" name="units_per_dose" min="0.001" step="0.001" class="form-control"></div>
+                        <div class="col-md-6"><label class="form-label fw-semibold">Expiry date (optional)</label><input type="date" name="stock_expiry_date" class="form-control"></div>
                         <div class="col-md-6">
                             <label class="form-label fw-semibold">Food instruction</label>
                             <select name="food_instruction" class="form-select">

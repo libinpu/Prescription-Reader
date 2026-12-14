@@ -64,6 +64,27 @@
                 </div>
             </form>
         </div>
+        <section class="card-clean p-4 mt-4" aria-labelledby="reminder-times-title">
+            <h2 id="reminder-times-title" class="fw-bold">Reminder times</h2>
+            <p class="text-muted">These SMS reminders stay linked to {{ med.medicine_name }}. Earlier delivery history is retained.</p>
+            {% for reminder in sms_reminders %}
+                <form method="post" class="border rounded p-3 mb-3">
+                    {% csrf_token %}<input type="hidden" name="reminder_id" value="{{ reminder.id }}">
+                    <label class="form-label" for="reminder-time-{{ reminder.id }}">Reminder time</label>
+                    <div class="d-flex flex-wrap gap-2 align-items-end">
+                        <input id="reminder-time-{{ reminder.id }}" class="form-control" style="max-width:180px" type="time" name="reminder_time" value="{{ reminder.reminder_time|time:'H:i' }}" required>
+                        <button class="btn btn-primary-teal" name="reminder_action" value="save">Save time</button>
+                        <button class="btn btn-outline-secondary" name="reminder_action" value="pause">{% if reminder.is_paused %}Resume{% else %}Pause{% endif %}</button>
+                        <button class="btn btn-outline-danger" name="reminder_action" value="remove">Remove</button>
+                    </div>
+                    {% if reminder.is_paused %}<p class="mb-0 mt-2">Paused</p>{% endif %}
+                </form>
+            {% empty %}<p>No SMS reminder times are linked yet.</p>{% endfor %}
+            <form method="post" class="border rounded p-3">
+                {% csrf_token %}<label class="form-label" for="new-reminder-time">Add a reminder time</label>
+                <div class="d-flex flex-wrap gap-2 align-items-end"><input id="new-reminder-time" class="form-control" style="max-width:180px" type="time" name="reminder_time" required><button class="btn btn-primary-teal" name="reminder_action" value="add">Add time</button></div>
+            </form>
+        </section>
     </div>
 </div>
 {% endblock %}

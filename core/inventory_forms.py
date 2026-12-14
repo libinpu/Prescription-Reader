@@ -7,6 +7,57 @@ from django import forms
 from core.models import InventoryBatch, InventoryTransaction
 
 
+class MedicineStockAddForm(forms.Form):
+    quantity = forms.DecimalField(
+        max_digits=12, decimal_places=3, min_value=Decimal('0.001'),
+        widget=forms.NumberInput(attrs={'class': 'form-control', 'step': '0.001', 'min': '0.001'}),
+    )
+    unit = forms.ChoiceField(
+        choices=[('', 'Choose a unit')] + InventoryBatch.UNIT_CHOICES,
+        widget=forms.Select(attrs={'class': 'form-select'}),
+    )
+    expiry_date = forms.DateField(
+        required=False, widget=forms.DateInput(attrs={'class': 'form-control', 'type': 'date'}),
+    )
+    reason = forms.CharField(
+        required=False, max_length=240,
+        widget=forms.TextInput(attrs={'class': 'form-control', 'maxlength': 240}),
+    )
+    creation_key = forms.UUIDField(widget=forms.HiddenInput())
+
+    def __init__(self, *args, **kwargs):
+        initial = kwargs.setdefault('initial', {})
+        initial.setdefault('creation_key', uuid.uuid4())
+        super().__init__(*args, **kwargs)
+
+    def clean(self):
+        cleaned = super().clean()
+        expiry = cleaned.get('expiry_date')
+        if expiry and expiry < date.today():
+            self.add_error('expiry_date', 'Expiry date cannot be in the past.')
+        return cleaned
+
+
+class MedicineStockCorrectForm(forms.Form):
+    batch_id = forms.ChoiceField(widget=forms.Select(attrs={'class': 'form-select'}))
+    quantity = forms.DecimalField(
+        max_digits=12, decimal_places=3, min_value=Decimal('0'),
+        widget=forms.NumberInput(attrs={'class': 'form-control', 'step': '0.001', 'min': '0'}),
+    )
+    reason = forms.CharField(
+        max_length=240, widget=forms.TextInput(attrs={'class': 'form-control', 'maxlength': 240}),
+    )
+    idempotency_key = forms.UUIDField(widget=forms.HiddenInput())
+
+    def __init__(self, *args, batches=(), **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['batch_id'].choices = [
+            (batch.pk, f'{batch.get_unit_display()} · expires {batch.expiry_date or "not recorded"}')
+            for batch in batches
+        ]
+        self.fields['idempotency_key'].initial = uuid.uuid4()
+
+
 class InventoryBatchCreateForm(forms.ModelForm):
     initial_quantity = forms.DecimalField(
         max_digits=12,

@@ -101,6 +101,7 @@ class Medicine(models.Model):
     stock_quantity = models.IntegerField(default=0)
     refill_threshold = models.IntegerField(default=5)
     expiry_date = models.DateField(null=True, blank=True)
+    units_per_dose = models.DecimalField(max_digits=10, decimal_places=3, null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     def __str__(self):
@@ -131,6 +132,9 @@ class InventoryBatch(models.Model):
     ]
 
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='inventory_batches')
+    medicine = models.ForeignKey(
+        Medicine, on_delete=models.SET_NULL, null=True, blank=True, related_name='inventory_batches'
+    )
     prescription = models.ForeignKey(
         Prescription, on_delete=models.SET_NULL, null=True, blank=True, related_name='inventory_batches'
     )
@@ -470,6 +474,7 @@ class PhoneVerification(models.Model):
 
 
 class ReminderNotificationLog(models.Model):
+    EVENT_CHOICES = [('reminder', 'Medicine reminder'), ('low_stock', 'Low stock alert'), ('expiry', 'Expiry alert')]
     CHANNEL_CHOICES = [
         ('sms', 'SMS'),
         ('whatsapp', 'WhatsApp'),
@@ -488,6 +493,8 @@ class ReminderNotificationLog(models.Model):
     reminder = models.ForeignKey(
         MedicineReminder, on_delete=models.SET_NULL, null=True, blank=True, related_name='notification_logs'
     )
+    event_type = models.CharField(max_length=16, choices=EVENT_CHOICES, default='reminder')
+    dedupe_key = models.CharField(max_length=100, blank=True, default='')
     medicine_name = models.CharField(max_length=150)
     dosage = models.CharField(max_length=80)
     occurrence_at = models.DateTimeField()
@@ -511,6 +518,7 @@ class ReminderNotificationLog(models.Model):
                 name='uq_rmd_occ_channel_try',
             ),
             models.CheckConstraint(condition=Q(attempt_number__gte=1), name='rmd_log_try_positive'),
+            models.UniqueConstraint(fields=['user', 'dedupe_key'], condition=~Q(dedupe_key=''), name='uq_rmdlog_user_dedupe'),
         ]
         indexes = [
             models.Index(fields=['user', '-attempted_at'], name='rmdlog_user_recent'),

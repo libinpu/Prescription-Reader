@@ -21,20 +21,18 @@
         <div class="medicine-card-grid row g-3">
                     {% for med in medicines %}
                     <article class="col-md-6"><div class="card-clean p-4 h-100">
-                        <td class="fw-bold">{{ med.medicine_name }}</td>
-                        <td>{{ med.dosage }}</td>
-                        <td>{{ med.frequency }} ({{ med.get_food_instruction_display }})</td>
-                        <td>
+                        <h2 class="h5 fw-bold">{{ med.medicine_name }}</h2>
+                        <p>{{ med.dosage }} · {{ med.frequency }} ({{ med.get_food_instruction_display }})</p>
+                        <div class="mb-3">
                             {% for s in med.schedules.all %}
                                 {% if s.reminder_enabled %}<span class="badge bg-info text-dark">{{ s.get_period_label_display }} {{ s.scheduled_time }}</span>{% endif %}
                             {% endfor %}
-                        </td>
-                        <td>
                             <span class="badge {% if med.is_archived %}bg-dark{% elif med.is_active %}bg-success{% else %}bg-secondary{% endif %}">
                                 {% if med.is_archived %}Archived{% elif med.is_active %}Active{% else %}Paused{% endif %}
                             </span>
-                        </td>
-                        <td class="d-flex flex-wrap gap-1">
+                        </div>
+                        <div class="d-flex flex-wrap gap-1">
+                            <a href="{% url 'medicines_detail' med.id %}" class="btn btn-sm btn-outline-primary">{% if med.inventory_batches.all %}Medicine and stock{% else %}Add stock{% endif %}</a>
                             <a href="{% url 'medicines_edit' med.id %}" class="btn btn-sm btn-outline-primary">{{ t.edit }}</a>
                             {% if med.is_archived %}
                                 <form method="POST" action="{% url 'medicines_restore' med.id %}">
@@ -51,7 +49,8 @@
                                     <button type="submit" class="btn btn-sm btn-outline-danger">Archive</button>
                                 </form>
                             {% endif %}
-                        </td>
+                            <a href="{% url 'medicine_delete_permanently' med.id %}" class="btn btn-sm btn-outline-danger">Delete permanently</a>
+                        </div>
                     </div></article>
                     {% endfor %}
         </div>

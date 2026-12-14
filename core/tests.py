@@ -707,6 +707,175 @@ class MedicineArchiveAndDoseActionTests(TestCase):
             1,
         )
 
+    def test_taken_deducts_oldest_unexpired_stock_once_and_undo_restores_once(self):
+        self.medicine.units_per_dose = Decimal('2')
+        self.medicine.save(update_fields=['units_per_dose'])
+        expired = InventoryBatch.objects.create(
+            user=self.user, medicine=self.medicine, medicine_name=self.medicine.medicine_name,
+            quantity_purchased=Decimal('10'), current_quantity=Decimal('10'), unit='tablets',
+            purchase_date=self.today - timedelta(days=30), expiry_date=self.today - timedelta(days=1),
+        )
+        earliest = InventoryBatch.objects.create(
+            user=self.user, medicine=self.medicine, medicine_name=self.medicine.medicine_name,
+            quantity_purchased=Decimal('1'), current_quantity=Decimal('1'), unit='tablets',
+            purchase_date=self.today, expiry_date=self.today + timedelta(days=10),
+        )
+        later = InventoryBatch.objects.create(
+            user=self.user, medicine=self.medicine, medicine_name=self.medicine.medicine_name,
+            quantity_purchased=Decimal('5'), current_quantity=Decimal('5'), unit='tablets',
+            purchase_date=self.today, expiry_date=self.today + timedelta(days=30),
+        )
+
+        dose, changed = confirm_dose_action(self.user.id, self.dose.id, 'taken')
+        self.assertTrue(changed)
+        self.assertIsNone(dose.stock_warning)
+        earliest.refresh_from_db()
+        later.refresh_from_db()
+        expired.refresh_from_db()
+        self.assertEqual(earliest.current_quantity, Decimal('0'))
+        self.assertEqual(later.current_quantity, Decimal('4'))
+        self.assertEqual(expired.current_quantity, Decimal('10'))
+        self.assertEqual(InventoryTransaction.objects.filter(batch__medicine=self.medicine, transaction_type='usage').count(), 2)
+
+        confirm_dose_action(self.user.id, self.dose.id, 'taken')
+        earliest.refresh_from_db()
+        later.refresh_from_db()
+        self.assertEqual(earliest.current_quantity, Decimal('0'))
+        self.assertEqual(later.current_quantity, Decimal('4'))
+
+        from core.dose_actions import undo_taken_dose
+        undone, changed = undo_taken_dose(self.user.id, self.dose.id)
+        self.assertTrue(changed)
+        self.assertEqual(undone.status, 'pending')
+        earliest.refresh_from_db()
+        later.refresh_from_db()
+        self.assertEqual(earliest.current_quantity, Decimal('1'))
+        self.assertEqual(later.current_quantity, Decimal('5'))
+        undo_taken_dose(self.user.id, self.dose.id)
+        earliest.refresh_from_db()
+        later.refresh_from_db()
+        self.assertEqual(earliest.current_quantity, Decimal('1'))
+        self.assertEqual(later.current_quantity, Decimal('5'))
+
+    def test_skipped_and_snoozed_doses_never_change_stock(self):
+        self.medicine.units_per_dose = Decimal('1')
+        self.medicine.save(update_fields=['units_per_dose'])
+        batch = InventoryBatch.objects.create(
+            user=self.user, medicine=self.medicine, medicine_name=self.medicine.medicine_name,
+            quantity_purchased=Decimal('5'), current_quantity=Decimal('5'), unit='tablets',
+            purchase_date=self.today,
+        )
+        confirm_dose_action(self.user.id, self.dose.id, 'not_taken')
+        self.dose.status = 'pending'
+        self.dose.save(update_fields=['status'])
+        from core.dose_actions import snooze_dose
+        snooze_dose(self.user.id, self.dose.id)
+        batch.refresh_from_db()
+        self.assertEqual(batch.current_quantity, Decimal('5'))
+        self.assertFalse(InventoryTransaction.objects.filter(batch=batch, transaction_type='usage').exists())
+
+    def test_taken_without_units_per_dose_records_dose_and_shows_stock_warning(self):
+        batch = InventoryBatch.objects.create(
+            user=self.user, medicine=self.medicine, medicine_name=self.medicine.medicine_name,
+            quantity_purchased=Decimal('5'), current_quantity=Decimal('5'), unit='tablets',
+            purchase_date=self.today,
+        )
+        response = self.client.post(
+            reverse('confirm_dose', args=[self.dose.id]), {'action': 'taken'}, follow=True,
+        )
+        self.dose.refresh_from_db()
+        batch.refresh_from_db()
+        self.assertEqual(self.dose.status, 'taken')
+        self.assertEqual(batch.current_quantity, Decimal('5'))
+        self.assertContains(response, 'units per dose are not set')
+
+    def test_taken_with_missing_or_insufficient_stock_warns_without_negative_stock(self):
+        self.medicine.units_per_dose = Decimal('2')
+        self.medicine.save(update_fields=['units_per_dose'])
+        response = self.client.post(
+            reverse('confirm_dose', args=[self.dose.id]), {'action': 'taken'}, follow=True,
+        )
+        self.assertContains(response, 'no usable stock is linked')
+        self.dose.status = 'pending'
+        self.dose.response_time = None
+        self.dose.save(update_fields=['status', 'response_time'])
+
+        batch = InventoryBatch.objects.create(
+            user=self.user, medicine=self.medicine, medicine_name=self.medicine.medicine_name,
+            quantity_purchased=Decimal('1'), current_quantity=Decimal('1'), unit='tablets',
+            purchase_date=self.today,
+        )
+        response = self.client.post(
+            reverse('confirm_dose', args=[self.dose.id]), {'action': 'taken'}, follow=True,
+        )
+        batch.refresh_from_db()
+        self.dose.refresh_from_db()
+        self.assertEqual(batch.current_quantity, Decimal('1'))
+        self.assertEqual(self.dose.status, 'taken')
+        self.assertContains(response, 'not enough usable stock')
+
+
+    def test_permanent_delete_reports_counts_and_keeps_stock_history_unlinked(self):
+        batch = InventoryBatch.objects.create(
+            user=self.user,
+            medicine=self.medicine,
+            medicine_name=self.medicine.medicine_name,
+            current_quantity=Decimal('12'),
+            quantity_purchased=Decimal('12'),
+            unit='tablets',
+            purchase_date=self.today,
+            low_stock_threshold=Decimal('5'),
+        )
+        transaction_record = InventoryTransaction.objects.create(
+            batch=batch, transaction_type='purchase', quantity=Decimal('12'),
+            quantity_before=Decimal('0'), quantity_after=Decimal('12'), reason='Initial stock',
+        )
+        reminder = MedicineReminder.objects.create(
+            user=self.user, medicine=self.medicine, medicine_name=self.medicine.medicine_name,
+            dosage=self.medicine.dosage, reminder_time='08:00', start_date=self.today,
+        )
+        sms_log = ReminderNotificationLog.objects.create(
+            user=self.user, reminder=reminder, medicine_name=self.medicine.medicine_name,
+            dosage=self.medicine.dosage, occurrence_at=india_now_naive(), channel='sms',
+        )
+
+        client = Client(enforce_csrf_checks=True)
+        client.force_login(self.user)
+        confirm_url = reverse('medicine_delete_permanently', args=[self.medicine.id])
+        page = client.get(confirm_url)
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, '1 dose records')
+        self.assertContains(page, '1 SMS reminders')
+        csrf_match = re.search(rb'name="csrfmiddlewaretoken" value="([^"]+)"', page.content)
+        self.assertIsNotNone(csrf_match)
+
+        response = client.post(confirm_url, {
+            'confirm_delete': 'yes',
+            'csrfmiddlewaretoken': csrf_match.group(1).decode(),
+        })
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(Medicine.objects.filter(pk=self.medicine.pk).exists())
+        self.assertFalse(DoseRecord.objects.filter(pk=self.dose.pk).exists())
+        self.assertFalse(MedicineSchedule.objects.filter(pk=self.schedule.pk).exists())
+        self.assertFalse(MedicineReminder.objects.filter(pk=reminder.pk).exists())
+        batch.refresh_from_db()
+        transaction_record.refresh_from_db()
+        sms_log.refresh_from_db()
+        self.assertIsNone(batch.medicine_id)
+        self.assertEqual(transaction_record.batch_id, batch.id)
+        self.assertIsNone(sms_log.reminder_id)
+
+    def test_permanent_delete_confirmation_is_owner_only(self):
+        other = User.objects.create_user(
+            email='medicine-delete-other@example.com', name='Other User',
+            phone='9876543023', password='secret123',
+        )
+        self.client.force_login(other)
+        url = reverse('medicine_delete_permanently', args=[self.medicine.id])
+        self.assertEqual(self.client.get(url).status_code, 404)
+        self.assertEqual(self.client.post(url, {'confirm_delete': 'yes'}).status_code, 404)
+        self.assertTrue(Medicine.objects.filter(pk=self.medicine.pk).exists())
+
     def test_archived_medicine_is_not_processed_or_created_again(self):
         self.medicine.is_archived = True
         self.medicine.save(update_fields=['is_archived'])
@@ -1043,6 +1212,164 @@ class PostgreSQLDoseActionConcurrencyTests(TransactionTestCase):
         )
 
 
+class MedicineReminderAndDailyInventoryAlertTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            email='daily-alert@example.com', name='Alert User', phone='9876543210', password='secret123'
+        )
+        self.client.force_login(self.user)
+        self.medicine = Medicine.objects.create(
+            user=self.user, medicine_name='Betaloc', dosage='100 mg', frequency='Daily',
+            start_date=india_today(), units_per_dose=Decimal('1'),
+        )
+        self.schedule = MedicineSchedule.objects.create(
+            medicine=self.medicine, period_label='morning', scheduled_time='08:00'
+        )
+
+    def _batch(self, **kwargs):
+        values = {
+            'user': self.user, 'medicine': self.medicine, 'medicine_name': 'Betaloc',
+            'quantity_purchased': Decimal('2'), 'current_quantity': Decimal('2'),
+            'unit': 'tablets', 'low_stock_threshold': Decimal('5'),
+            'purchase_date': india_today(),
+        }
+        values.update(kwargs)
+        return InventoryBatch.objects.create(**values)
+
+    def _consent(self, **overrides):
+        values = {
+            'phone_number': '+919876543210', 'phone_verified_at': india_now_naive(),
+            'sms_enabled': True, 'sms_consent_at': india_now_naive(),
+        }
+        values.update(overrides)
+        return NotificationPreferences.objects.create(user=self.user, **values)
+
+    def test_medicine_edit_lists_and_manages_linked_reminder_without_deleting_history(self):
+        reminder = MedicineReminder.objects.create(
+            user=self.user, medicine=self.medicine, medicine_name='Betaloc', dosage='100 mg',
+            reminder_time='08:00', start_date=india_today(),
+        )
+        history = ReminderNotificationLog.objects.create(
+            user=self.user, reminder=reminder, medicine_name='Betaloc', dosage='100 mg',
+            occurrence_at=india_now_naive(), channel='sms', status='sent',
+        )
+        response = self.client.get(reverse('medicines_edit', args=[self.medicine.id]))
+        self.assertContains(response, 'Reminder times')
+        self.assertContains(response, '08:00')
+        self.client.post(reverse('medicines_edit', args=[self.medicine.id]), {
+            'reminder_action': 'save', 'reminder_id': reminder.id, 'reminder_time': '09:15',
+        })
+        reminder.refresh_from_db()
+        self.assertEqual(reminder.reminder_time.strftime('%H:%M'), '09:15')
+        self.client.post(reverse('medicines_edit', args=[self.medicine.id]), {
+            'reminder_action': 'pause', 'reminder_id': reminder.id,
+        })
+        reminder.refresh_from_db()
+        self.assertTrue(reminder.is_paused)
+        self.client.post(reverse('medicines_edit', args=[self.medicine.id]), {
+            'reminder_action': 'remove', 'reminder_id': reminder.id,
+        })
+        reminder.refresh_from_db()
+        self.assertTrue(reminder.is_deleted)
+        self.assertTrue(ReminderNotificationLog.objects.filter(pk=history.pk).exists())
+
+    def test_main_schedule_time_changes_update_linked_reminder_and_prevent_duplicates(self):
+        reminder = MedicineReminder.objects.create(
+            user=self.user, medicine=self.medicine, medicine_name='Betaloc', dosage='100 mg',
+            reminder_time='08:00', start_date=india_today(),
+        )
+        self.client.post(reverse('medicines_edit', args=[self.medicine.id]), {
+            'medicine_name': 'Betaloc', 'dosage': '100 mg', 'frequency': 'Daily',
+            'food_instruction': 'after_food', 'start_date': india_today().isoformat(), 'end_date': '',
+            'additional_instructions': '', 'morning_time': '08:30', 'afternoon_time': '', 'night_time': '',
+        })
+        reminder.refresh_from_db()
+        self.assertEqual(reminder.reminder_time.strftime('%H:%M'), '08:30')
+        self.assertEqual(MedicineReminder.objects.filter(medicine=self.medicine, is_deleted=False).count(), 1)
+
+    @override_settings(TWILIO_TEST_MODE=True)
+    def test_daily_low_stock_sms_is_test_logged_once_per_medicine_per_day(self):
+        self._consent()
+        self._batch()
+        from core.inventory_alert_services import run_daily_inventory_checks
+        today = india_today()
+        first = run_daily_inventory_checks(today)
+        second = run_daily_inventory_checks(today)
+        self.assertEqual(first['simulated'], 1)
+        self.assertEqual(second['duplicate'], 1)
+        log = ReminderNotificationLog.objects.get(event_type='low_stock')
+        self.assertEqual(log.status, 'simulated')
+        self.assertEqual(log.medicine_name, 'Betaloc')
+        self.assertFalse(log.twilio_message_sid)
+
+    @override_settings(TWILIO_TEST_MODE=False)
+    def test_low_stock_sms_uses_exact_private_default_text_and_stores_sid(self):
+        self._consent()
+        self._batch()
+        from core.twilio_service import TwilioMessageResult
+        with patch('core.inventory_alert_services.send_message', return_value=TwilioMessageResult(
+            sid='SM' + 'z' * 32, status='queued'
+        )) as sender:
+            from core.inventory_alert_services import run_daily_inventory_checks
+            result = run_daily_inventory_checks(india_today())
+        self.assertEqual(result['sent'], 1)
+        self.assertEqual(sender.call_args.args[1], '+919876543210')
+        self.assertEqual(sender.call_args.args[2], 'Medicine stock is low. Please refill soon.')
+        log = ReminderNotificationLog.objects.get(event_type='low_stock')
+        self.assertEqual(log.twilio_message_sid, 'SM' + 'z' * 32)
+
+    @override_settings(TWILIO_TEST_MODE=False)
+    def test_low_stock_sms_includes_medicine_name_only_when_opted_in(self):
+        self._consent(include_medicine_name_in_sms=True)
+        self._batch()
+        from core.twilio_service import TwilioMessageResult
+        with patch('core.inventory_alert_services.send_message', return_value=TwilioMessageResult(
+            sid='SM' + 'y' * 32, status='queued'
+        )) as sender:
+            from core.inventory_alert_services import run_daily_inventory_checks
+            run_daily_inventory_checks(india_today())
+        self.assertIn('Betaloc', sender.call_args.args[2])
+
+    @override_settings(TWILIO_TEST_MODE=True)
+    def test_daily_command_records_expiry_alert_once(self):
+        self._consent()
+        self._batch(current_quantity=Decimal('20'), low_stock_threshold=Decimal('1'),
+                    expiry_date=india_today() + timedelta(days=10))
+        from core.inventory_alert_services import run_daily_inventory_checks
+        first = run_daily_inventory_checks(india_today())
+        second = run_daily_inventory_checks(india_today())
+        self.assertEqual(first['expiry'], 1)
+        self.assertEqual(first['simulated'], 1)
+        self.assertEqual(second['duplicate'], 1)
+        log = ReminderNotificationLog.objects.get(event_type='expiry')
+        self.assertEqual(log.status, 'simulated')
+
+    @override_settings(TWILIO_TEST_MODE=True)
+    def test_daily_alert_requires_verified_number_and_consent_and_archived_medicine_is_paused(self):
+        self._batch()
+        reminder = MedicineReminder.objects.create(
+            user=self.user, medicine=self.medicine, medicine_name='Betaloc', dosage='100 mg',
+            reminder_time='08:00', start_date=india_today(),
+        )
+        from core.inventory_alert_services import run_daily_inventory_checks
+        self.assertEqual(run_daily_inventory_checks(india_today())['skipped'], 1)
+        self._consent()
+        self.client.post(reverse('medicines_delete', args=[self.medicine.id]))
+        self.medicine.refresh_from_db()
+        reminder.refresh_from_db()
+        # Archive pauses existing reminders and the sender excludes archived medicines.
+        self.assertTrue(self.medicine.is_archived)
+        self.assertTrue(reminder.is_paused)
+        self.assertEqual(run_daily_inventory_checks(india_today())['simulated'], 0)
+
+    def test_dashboard_shows_refill_soon_days_remaining(self):
+        self._batch()
+        response = self.client.get(reverse('dashboard'))
+        self.assertContains(response, 'Refill soon')
+        self.assertContains(response, 'Betaloc')
+        self.assertContains(response, 'days left')
+
+
 class MedicineInventoryTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(
@@ -1317,6 +1644,62 @@ class MedicineInventoryTests(TestCase):
         self.assertEqual(self.client.post(reverse('inventory_delete', args=[batch.id])).status_code, 404)
         response = self.client.get(reverse('inventory_index'))
         self.assertNotContains(response, 'Test medicine')
+
+    def test_medicine_page_adds_and_corrects_stock_with_history_and_days_estimate(self):
+        medicine = Medicine.objects.create(
+            user=self.user, medicine_name='Stock medicine', dosage='1 tablet',
+            frequency='Daily', start_date=india_today(),
+        )
+        MedicineSchedule.objects.create(medicine=medicine, scheduled_time='08:00')
+        page = self.client.get(reverse('medicines_detail', args=[medicine.id]))
+        self.assertContains(page, 'Estimate unavailable')
+
+        creation_key = uuid.uuid4()
+        expiry = india_today() + timedelta(days=120)
+        response = self.client.post(reverse('medicines_detail', args=[medicine.id]), {
+            'action': 'add_stock', 'quantity': '10', 'unit': 'tablets',
+            'expiry_date': expiry.isoformat(), 'reason': 'Received new pack',
+            'creation_key': str(creation_key),
+        })
+        self.assertEqual(response.status_code, 302)
+        batch = InventoryBatch.objects.get(user=self.user, medicine=medicine)
+        self.assertEqual(batch.current_quantity, Decimal('10'))
+        self.assertEqual(batch.transactions.get().transaction_type, 'purchase')
+
+        self.client.post(reverse('medicines_detail', args=[medicine.id]), {
+            'action': 'save_units_per_dose', 'units_per_dose': '2',
+        })
+        page = self.client.get(reverse('medicines_detail', args=[medicine.id]))
+        self.assertContains(page, 'Days left:</strong> 5.0')
+
+        correction_key = uuid.uuid4()
+        response = self.client.post(reverse('medicines_detail', args=[medicine.id]), {
+            'action': 'correct_stock', 'batch_id': str(batch.id), 'quantity': '4',
+            'reason': 'Counted package contents', 'idempotency_key': str(correction_key),
+        })
+        self.assertEqual(response.status_code, 302)
+        batch.refresh_from_db()
+        self.assertEqual(batch.current_quantity, Decimal('4'))
+        adjustment = batch.transactions.order_by('-id').first()
+        self.assertEqual(adjustment.transaction_type, 'adjustment_out')
+        self.assertEqual(adjustment.reason, 'Counted package contents')
+
+        self.client.post(reverse('medicines_detail', args=[medicine.id]), {
+            'action': 'correct_stock', 'batch_id': str(batch.id), 'quantity': '4',
+            'reason': 'Counted package contents', 'idempotency_key': str(correction_key),
+        })
+        self.assertEqual(batch.transactions.count(), 2)
+        batch.low_stock_threshold = Decimal('1')
+        batch.save(update_fields=['low_stock_threshold', 'updated_at'])
+        dashboard = self.client.get(reverse('dashboard'))
+        self.assertContains(dashboard, 'stock estimate is under 3 days')
+
+    def test_medicine_stock_page_is_owner_scoped(self):
+        medicine = Medicine.objects.create(
+            user=self.user, medicine_name='Private stock medicine', dosage='1 tablet', frequency='Daily',
+        )
+        self.client.force_login(self.other_user)
+        self.assertEqual(self.client.get(reverse('medicines_detail', args=[medicine.id])).status_code, 404)
 
     def test_prescription_stock_link_requires_confirmation_and_never_auto_adds(self):
         prescription = Prescription.objects.create(
@@ -2432,6 +2815,10 @@ class PrescriptionReviewSafetyTests(TestCase):
             'dosage': ['500 mg'],
             'frequency': ['1-0-1'],
             'duration': ['2 weeks'],
+            'quantity_received': [''],
+            'stock_unit': [''],
+            'units_per_dose': [''],
+            'stock_expiry_date': [''],
             'food_instruction': ['after_food'],
             'morning_time': [''],
             'afternoon_time': [''],
@@ -2460,6 +2847,11 @@ class PrescriptionReviewSafetyTests(TestCase):
         self.assertContains(response, 'Send SMS reminders for this medicine')
         self.assertContains(response, 'name="morning_time" value=""', html=False)
         self.assertNotContains(response, 'data-sms-reminder-toggle checked')
+        self.assertContains(response, 'name="quantity_received"', html=False)
+        self.assertContains(response, 'name="units_per_dose"', html=False)
+        self.assertContains(response, 'name="stock_expiry_date"', html=False)
+        self.assertContains(response, 'name="quantity_received" min="0.001" step="0.001" value=""', html=False)
+        self.assertNotContains(response, 'value="30" name="quantity_received"', html=False)
         self.assertIn('col-12 col-xl-5', response.content.decode())
         self.assertIn('col-12 col-xl-7', response.content.decode())
         self.assertFalse(Medicine.objects.filter(prescription=self.prescription).exists())
@@ -2596,6 +2988,57 @@ class PrescriptionReviewSafetyTests(TestCase):
         self.assertEqual(second_response.status_code, 302)
         self.assertEqual(revisit_response.status_code, 302)
         self.assertEqual(Medicine.objects.filter(prescription=self.prescription).count(), 1)
+
+    def test_confirmed_stock_fields_create_one_linked_batch_and_purchase_transaction(self):
+        response = self.client.post(
+            reverse('prescription_verify', args=[self.prescription.id]),
+            self._valid_post(
+                quantity_received=['30'], stock_unit=['tablets'],
+                units_per_dose=['1'], stock_expiry_date=[(india_today() + timedelta(days=180)).isoformat()],
+            ),
+        )
+
+        self.assertEqual(response.status_code, 302)
+        medicine = Medicine.objects.get(prescription=self.prescription)
+        self.assertEqual(medicine.units_per_dose, Decimal('1'))
+        batch = InventoryBatch.objects.get(user=self.user, medicine=medicine)
+        self.assertEqual(batch.current_quantity, Decimal('30'))
+        self.assertEqual(batch.unit, 'tablets')
+        self.assertEqual(batch.expiry_date, india_today() + timedelta(days=180))
+        self.assertEqual(batch.transactions.get().transaction_type, 'purchase')
+
+        self.client.post(
+            reverse('prescription_verify', args=[self.prescription.id]),
+            self._valid_post(quantity_received=['30'], stock_unit=['tablets'], units_per_dose=['1']),
+        )
+        self.assertEqual(InventoryBatch.objects.filter(user=self.user, medicine=medicine).count(), 1)
+
+    def test_invalid_stock_fields_save_no_medicine_or_batch_and_keep_input(self):
+        response = self.client.post(
+            reverse('prescription_verify', args=[self.prescription.id]),
+            self._valid_post(
+                quantity_received=['-2'], stock_unit=['tablets'], units_per_dose=['0'],
+            ),
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Enter a quantity greater than zero.')
+        self.assertContains(response, 'Units per dose must be greater than zero.')
+        self.assertContains(response, 'value="-2"')
+        self.assertFalse(Medicine.objects.filter(prescription=self.prescription).exists())
+        self.assertFalse(InventoryBatch.objects.filter(user=self.user).exists())
+
+    def test_confirmed_stock_batch_can_leave_expiry_blank(self):
+        response = self.client.post(
+            reverse('prescription_verify', args=[self.prescription.id]),
+            self._valid_post(quantity_received=['12'], stock_unit=['capsules']),
+        )
+
+        self.assertEqual(response.status_code, 302)
+        medicine = Medicine.objects.get(prescription=self.prescription)
+        batch = InventoryBatch.objects.get(user=self.user, medicine=medicine)
+        self.assertEqual(batch.current_quantity, Decimal('12'))
+        self.assertIsNone(batch.expiry_date)
 
     def test_confirmed_prescription_creates_user_accepted_sms_times_with_duration(self):
         NotificationPreferences.objects.create(

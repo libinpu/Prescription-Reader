@@ -5,7 +5,9 @@ import re
 import secrets
 import shutil
 import tempfile
+import uuid
 from datetime import date, datetime, timedelta
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from django.conf import settings
@@ -14,7 +16,7 @@ from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.decorators import login_required
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import F, Q
 from django.http import FileResponse, Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -32,9 +34,11 @@ from core.dose_actions import (
 from core.models import (
     CaregiverLink,
     DoseRecord,
+    InventoryBatch,
+    InventoryTransaction,
     Medicine,
-    MedicineSchedule,
     MedicineReminder,
+    MedicineSchedule,
     Notification,
     NotificationPreferences,
     Prescription,
@@ -79,6 +83,18 @@ def _parse_date(value: str, default=None):
         return datetime.strptime(value.strip(), '%Y-%m-%d').date()
     except ValueError:
         return None
+
+
+def _validated_decimal(value, max_digits, decimal_places):
+    number = Decimal(value)
+    if not number.is_finite():
+        raise InvalidOperation
+    sign, digits, exponent = number.as_tuple()
+    places = max(-exponent, 0)
+    whole_digits = max(len(digits) - places + max(exponent, 0), 0)
+    if places > decimal_places or whole_digits + places > max_digits:
+        raise InvalidOperation
+    return number
 
 
 def landing(request):
@@ -203,6 +219,20 @@ def dashboard(request):
 
     from core.inventory_services import inventory_summary, refresh_inventory_alerts
 
+    from core.inventory_services import medicine_stock_days_left
+
+    refill_soon = []
+    for medicine in active_medicines.prefetch_related('schedules'):
+        batches = medicine.inventory_batches.filter(
+            is_archived=False, current_quantity__gt=0,
+        ).filter(Q(expiry_date__isnull=True) | Q(expiry_date__gte=today))
+        if not batches.exists():
+            continue
+        days_left = medicine_stock_days_left(medicine, today)
+        below_threshold = batches.filter(current_quantity__lte=F('low_stock_threshold')).exists()
+        if below_threshold or (days_left is not None and days_left < 3):
+            refill_soon.append({'medicine': medicine, 'days_left': days_left})
+
     dashboard_context = {
         'today': today,
         'total_medicines': active_medicines.count(),
@@ -214,6 +244,7 @@ def dashboard(request):
         'today_doses': today_doses,
         'recent_activity': recent_activity,
         'inventory_alerts': refresh_inventory_alerts(request.user, today),
+        'refill_soon': refill_soon,
         'notification_preferences': NotificationPreferences.objects.filter(
             user=request.user
         ).first(),
@@ -572,6 +603,10 @@ def prescription_verify(request, rx_id):
                 'dosage',
                 'frequency',
                 'duration',
+            'quantity_received',
+            'stock_unit',
+            'units_per_dose',
+            'stock_expiry_date',
                 'food_instruction',
                 'morning_time',
                 'afternoon_time',
@@ -641,6 +676,36 @@ def prescription_verify(request, rx_id):
                 if values['send_sms_reminders'] == 'on' and not parsed_times:
                     field_errors['send_sms_reminders'] = 'Choose at least one reminder time before enabling SMS reminders.'
 
+                stock_quantity = None
+                units_per_dose = None
+                stock_expiry_date = None
+                try:
+                    if values['quantity_received']:
+                        stock_quantity = _validated_decimal(values['quantity_received'], 12, 3)
+                        if stock_quantity <= 0:
+                            raise InvalidOperation
+                except (InvalidOperation, ValueError):
+                    field_errors['quantity_received'] = 'Enter a quantity greater than zero.'
+                if values['stock_unit'] and values['stock_unit'] not in dict(InventoryBatch.UNIT_CHOICES):
+                    field_errors['stock_unit'] = 'Choose a valid stock unit.'
+                if bool(values['quantity_received']) != bool(values['stock_unit']):
+                    field_errors['quantity_received'] = 'Enter both quantity and unit, or leave both blank.'
+                try:
+                    if values['units_per_dose']:
+                        units_per_dose = _validated_decimal(values['units_per_dose'], 10, 3)
+                        if units_per_dose <= 0:
+                            raise InvalidOperation
+                except (InvalidOperation, ValueError):
+                    field_errors['units_per_dose'] = 'Units per dose must be greater than zero.'
+                if values['stock_expiry_date']:
+                    stock_expiry_date = _parse_date(values['stock_expiry_date'])
+                    if not stock_expiry_date:
+                        field_errors['stock_expiry_date'] = 'Enter a valid expiry date.'
+                    elif stock_expiry_date < start_date:
+                        field_errors['stock_expiry_date'] = 'Expiry date cannot be before today.'
+                    elif not stock_quantity:
+                        field_errors['stock_expiry_date'] = 'Enter stock quantity and unit to save an expiry date.'
+
                 end_date, duration_error = _duration_end_date(values['duration'], start_date)
                 if duration_error:
                     field_errors['duration'] = duration_error
@@ -651,6 +716,10 @@ def prescription_verify(request, rx_id):
                         **values,
                         'end_date': end_date,
                         'parsed_times': parsed_times,
+                        'stock_quantity': stock_quantity,
+                        'stock_unit': values['stock_unit'],
+                        'units_per_dose': units_per_dose,
+                        'stock_expiry_date': stock_expiry_date,
                     })
 
             if general_errors or any(row['errors'] for row in rows):
@@ -662,6 +731,7 @@ def prescription_verify(request, rx_id):
                         'rows': rows,
                         'general_errors': general_errors,
                         'ocr_meta': ocr_meta,
+                        'stock_unit_choices': InventoryBatch.UNIT_CHOICES,
                     },
                 )
 
@@ -693,6 +763,7 @@ def prescription_verify(request, rx_id):
                     start_date=start_date,
                     end_date=row['end_date'],
                     additional_instructions=row['additional_instructions'],
+                    units_per_dose=row['units_per_dose'],
                     is_active=True,
                 )
                 seen_times = set()
@@ -710,6 +781,24 @@ def prescription_verify(request, rx_id):
                             scheduled_time=scheduled_time,
                             reminder_enabled=True,
                         )
+                if row['stock_quantity'] and row['stock_unit']:
+                    from core.inventory_services import create_inventory_batch
+
+                    create_inventory_batch(
+                        request.user,
+                        {
+                            'medicine_name': medicine.medicine_name,
+                            'unit': row['stock_unit'],
+                            'purchase_date': start_date,
+                            'expiry_date': row['stock_expiry_date'],
+                            'low_stock_threshold': Decimal('5'),
+                            'initial_quantity': row['stock_quantity'],
+                        },
+                        uuid.uuid4(),
+                        prescription=rx,
+                        medicine=medicine,
+                        reason='Initial stock from confirmed prescription',
+                    )
                 if row['send_sms_reminders'] == 'on' and can_create_sms_reminders:
                     for scheduled_time in dict.fromkeys(row['parsed_times'].values()):
                         MedicineReminder.objects.create(
@@ -759,6 +848,10 @@ def prescription_verify(request, rx_id):
             'dosage': candidate['dosage'],
             'frequency': candidate['frequency'],
             'duration': candidate['duration'],
+            'quantity_received': '',
+            'stock_unit': '',
+            'units_per_dose': '',
+            'stock_expiry_date': '',
             'food_instruction': candidate['food_instruction'],
             'morning_time': '',
             'afternoon_time': '',
@@ -772,6 +865,7 @@ def prescription_verify(request, rx_id):
         'rows': rows,
         'general_errors': [],
         'ocr_meta': ocr_meta,
+        'stock_unit_choices': InventoryBatch.UNIT_CHOICES,
     })
 
 
@@ -799,12 +893,157 @@ def medicines_index(request):
     show_archived = request.GET.get('archived') == '1'
     meds = (
         Medicine.objects.filter(user=request.user, is_archived=show_archived)
-        .prefetch_related('schedules')
+        .prefetch_related('schedules', 'inventory_batches')
         .order_by('-is_active', '-created_at')
     )
     return render(request, 'medicines/index.html', {
         'medicines': meds,
         'show_archived': show_archived,
+    })
+
+
+@login_required
+def medicines_detail(request, med_id):
+    from core.inventory_forms import MedicineStockAddForm, MedicineStockCorrectForm
+    from core.inventory_services import (
+        StockChangeError,
+        create_inventory_batch,
+        medicine_stock_days_left,
+        refresh_inventory_alerts,
+        set_batch_quantity,
+    )
+
+    medicine = get_object_or_404(Medicine, id=med_id, user=request.user)
+    batches = list(
+        InventoryBatch.objects.filter(user=request.user, medicine=medicine)
+        .order_by('expiry_date', 'id')
+    )
+    action = request.POST.get('action', '') if request.method == 'POST' else ''
+    correctable_batches = [batch for batch in batches if not batch.is_archived]
+    unit_values = {batch.unit for batch in correctable_batches}
+    initial_unit = next(iter(unit_values)) if len(unit_values) == 1 else ''
+    add_form = MedicineStockAddForm(
+        request.POST if action == 'add_stock' else None,
+        initial={'unit': initial_unit},
+    )
+    correct_form = MedicineStockCorrectForm(
+        request.POST if action == 'correct_stock' else None,
+        batches=correctable_batches,
+    )
+    units_error = ''
+
+    if request.method == 'POST':
+        if action == 'add_stock' and add_form.is_valid():
+            if unit_values and add_form.cleaned_data['unit'] not in unit_values:
+                add_form.add_error('unit', 'Use the same unit as the medicine’s existing batches.')
+            else:
+                key = add_form.cleaned_data['creation_key']
+                batch, created = create_inventory_batch(
+                    request.user,
+                    {
+                        'medicine_name': medicine.medicine_name,
+                        'unit': add_form.cleaned_data['unit'],
+                        'purchase_date': india_today(),
+                        'expiry_date': add_form.cleaned_data['expiry_date'],
+                        'low_stock_threshold': Decimal('5'),
+                        'notes': add_form.cleaned_data['reason'],
+                        'initial_quantity': add_form.cleaned_data['quantity'],
+                    },
+                    key,
+                    prescription=medicine.prescription,
+                    medicine=medicine,
+                    reason=add_form.cleaned_data['reason'] or 'Added stock for medicine',
+                )
+                if created:
+                    messages.success(request, f'{batch.current_quantity} {batch.get_unit_display()} added to stock.')
+                else:
+                    messages.info(request, 'This stock addition was already recorded.')
+                refresh_inventory_alerts(request.user, india_today())
+                return redirect('medicines_detail', med_id=medicine.id)
+        elif action == 'correct_stock' and correct_form.is_valid():
+            try:
+                batch, changed = set_batch_quantity(
+                    request.user,
+                    medicine,
+                    int(correct_form.cleaned_data['batch_id']),
+                    correct_form.cleaned_data['quantity'],
+                    correct_form.cleaned_data['reason'],
+                    correct_form.cleaned_data['idempotency_key'],
+                    today=india_today(),
+                )
+            except StockChangeError as exc:
+                correct_form.add_error(None, str(exc))
+            else:
+                messages.success(request, 'Stock corrected and recorded in transaction history.' if changed else 'Stock already has that quantity.')
+                refresh_inventory_alerts(request.user, india_today())
+                return redirect('medicines_detail', med_id=medicine.id)
+        elif action == 'save_units_per_dose':
+            raw_units = request.POST.get('units_per_dose', '').strip()
+            if raw_units:
+                try:
+                    units = _validated_decimal(raw_units, 10, 3)
+                    if units <= 0:
+                        raise InvalidOperation
+                except (InvalidOperation, ValueError):
+                    units_error = 'Enter a number greater than zero or leave it blank.'
+                else:
+                    medicine.units_per_dose = units
+            else:
+                medicine.units_per_dose = None
+            if not units_error:
+                medicine.save(update_fields=['units_per_dose'])
+                refresh_inventory_alerts(request.user, india_today())
+                messages.success(request, 'Units per dose updated.')
+                return redirect('medicines_detail', med_id=medicine.id)
+        elif action not in {'add_stock', 'correct_stock'}:
+            messages.error(request, 'Choose a valid stock action.')
+
+    from django.db.models import Sum
+    today = india_today()
+    usable = InventoryBatch.objects.filter(
+        user=request.user, medicine=medicine, is_archived=False, current_quantity__gt=0,
+    ).filter(Q(expiry_date__isnull=True) | Q(expiry_date__gte=today))
+    stock_by_unit = list(usable.values('unit').annotate(total=Sum('current_quantity')).order_by('unit'))
+    history = InventoryTransaction.objects.filter(
+        batch__user=request.user, batch__medicine=medicine,
+    ).select_related('batch').order_by('-created_at', '-id')[:50]
+    return render(request, 'medicines/detail.html', {
+        'med': medicine,
+        'batches': batches,
+        'stock_by_unit': stock_by_unit,
+        'days_left': medicine_stock_days_left(medicine, today),
+        'history': history,
+        'add_form': add_form,
+        'correct_form': correct_form,
+        'units_error': units_error,
+        'units_value': request.POST.get('units_per_dose', medicine.units_per_dose or '') if units_error else medicine.units_per_dose,
+    }, status=400 if request.method == 'POST' and (add_form.errors or correct_form.errors or units_error) else 200)
+
+
+@login_required
+def medicine_delete_permanently(request, med_id):
+    with transaction.atomic():
+        medicine = get_object_or_404(
+            Medicine.objects.select_for_update(), id=med_id, user=request.user,
+        )
+        dose_count = medicine.dose_records.count()
+        reminder_count = MedicineReminder.objects.filter(
+            user=request.user, medicine=medicine,
+        ).count()
+        if request.method == 'POST':
+            if request.POST.get('confirm_delete') != 'yes':
+                messages.error(request, 'Confirm the permanent deletion to continue.')
+            else:
+                MedicineReminder.objects.filter(user=request.user, medicine=medicine).delete()
+                # Keep the stock and its transactions; the nullable medicine FK is cleared by SET_NULL.
+                name = medicine.medicine_name
+                medicine.delete()
+                messages.success(request, f'{name} was permanently deleted. Its stock batches and transaction history were retained.')
+                return redirect('medicines_index')
+    return render(request, 'medicines/delete_confirm.html', {
+        'med': medicine,
+        'dose_count': dose_count,
+        'reminder_count': reminder_count,
     })
 
 
@@ -1053,6 +1292,47 @@ def medicines_add(request):
 def medicines_edit(request, med_id):
     med = get_object_or_404(Medicine, id=med_id, user=request.user)
     if request.method == 'POST':
+        reminder_action = request.POST.get('reminder_action', '')
+        if reminder_action:
+            reminder_id = request.POST.get('reminder_id')
+            reminder = get_object_or_404(
+                MedicineReminder, id=reminder_id, user=request.user,
+                medicine=med, is_deleted=False,
+            ) if reminder_id else None
+            if reminder_action == 'remove' and reminder:
+                reminder.is_deleted = True
+                reminder.updated_at = india_now_naive()
+                reminder.save(update_fields=['is_deleted', 'updated_at'])
+                messages.success(request, 'Reminder removed. Its history was retained.')
+            elif reminder_action == 'pause' and reminder:
+                reminder.is_paused = not reminder.is_paused
+                reminder.updated_at = india_now_naive()
+                reminder.save(update_fields=['is_paused', 'updated_at'])
+                messages.success(request, 'Reminder status updated.')
+            elif reminder_action in ('save', 'add'):
+                try:
+                    parsed_time = datetime.strptime(request.POST.get('reminder_time', ''), '%H:%M').time()
+                except ValueError:
+                    messages.error(request, 'Enter a valid reminder time.')
+                else:
+                    duplicate = MedicineReminder.objects.filter(
+                        user=request.user, medicine=med, reminder_time=parsed_time, is_deleted=False,
+                    ).exclude(pk=reminder.pk if reminder else None).exists()
+                    if duplicate:
+                        messages.error(request, 'A reminder already exists at that time.')
+                    else:
+                        if reminder is None:
+                            reminder = MedicineReminder(user=request.user, medicine=med, start_date=med.start_date)
+                        reminder.medicine_name = med.medicine_name
+                        reminder.dosage = med.dosage
+                        reminder.reminder_time = parsed_time
+                        reminder.instructions = med.food_instruction
+                        reminder.end_date = med.end_date
+                        reminder.is_paused = False
+                        reminder.updated_at = india_now_naive()
+                        reminder.save()
+                        messages.success(request, 'Reminder time saved.')
+            return redirect('medicines_edit', med_id=med.id)
         name = request.POST.get('medicine_name', '').strip()
         dosage = request.POST.get('dosage', '').strip()
         frequency = request.POST.get('frequency', '').strip()
@@ -1083,6 +1363,10 @@ def medicines_edit(request, med_id):
 
         with transaction.atomic():
             med = Medicine.objects.select_for_update().get(id=med_id, user=request.user)
+            old_schedule_times = {
+                schedule.period_label: schedule.scheduled_time
+                for schedule in med.schedules.filter(reminder_enabled=True)
+            }
             if med.is_active and not med.is_archived:
                 ensure_daily_dose_records(med.user_id, india_today())
             med.medicine_name = name
@@ -1101,6 +1385,29 @@ def medicines_edit(request, med_id):
                     ('night', night_time),
                 )
             )
+            new_schedule_times = {
+                label: value for label, value in (
+                    ('morning', morning_time), ('afternoon', afternoon_time), ('night', night_time)
+                ) if value
+            }
+            linked_reminders = list(MedicineReminder.objects.select_for_update().filter(
+                user=request.user, medicine=med, is_deleted=False,
+            ).order_by('reminder_time', 'id'))
+            for label, previous_time in old_schedule_times.items():
+                new_time = new_schedule_times.get(label)
+                if not new_time or previous_time == new_time:
+                    continue
+                match = next((r for r in linked_reminders if r.reminder_time.strftime('%H:%M') == previous_time), None)
+                if match and not MedicineReminder.objects.filter(
+                    user=request.user, medicine=med, reminder_time=new_time, is_deleted=False,
+                ).exclude(pk=match.pk).exists():
+                    match.reminder_time = datetime.strptime(new_time, '%H:%M').time()
+                    match.medicine_name = name
+                    match.dosage = dosage
+                    match.instructions = food_instruction
+                    match.end_date = end_dt
+                    match.updated_at = india_now_naive()
+                    match.save(update_fields=['reminder_time', 'medicine_name', 'dosage', 'instructions', 'end_date', 'updated_at'])
         messages.success(request, f'{name} updated successfully.')
         return redirect('medicines_index')
 
@@ -1108,7 +1415,8 @@ def medicines_edit(request, med_id):
         s.period_label: s.scheduled_time
         for s in med.schedules.filter(reminder_enabled=True)
     }
-    return render(request, 'medicines/edit.html', {'med': med, 'schedule_map': schedule_map})
+    sms_reminders = med.sms_reminders.filter(user=request.user, is_deleted=False).order_by('reminder_time', 'id')
+    return render(request, 'medicines/edit.html', {'med': med, 'schedule_map': schedule_map, 'sms_reminders': sms_reminders})
 
 
 @login_required
@@ -1125,6 +1433,10 @@ def medicines_toggle(request, med_id):
             return redirect('medicines_index')
         med.is_active = not med.is_active
         med.save(update_fields=['is_active'])
+        if not med.is_active:
+            MedicineReminder.objects.filter(medicine=med, user=request.user, is_deleted=False).update(
+                is_paused=True, updated_at=india_now_naive()
+            )
     state = 'activated' if med.is_active else 'deactivated'
     messages.info(request, f'{med.medicine_name} {state}.')
     return redirect('medicines_index')
@@ -1141,6 +1453,9 @@ def medicines_delete(request, med_id):
         )
         med.is_archived = True
         med.save(update_fields=['is_archived'])
+        MedicineReminder.objects.filter(medicine=med, user=request.user, is_deleted=False).update(
+            is_paused=True, updated_at=india_now_naive()
+        )
     messages.info(request, 'Medicine archived. Its dose history has been retained.')
     return redirect(f'{reverse("medicines_index")}?archived=1')
 
@@ -1228,7 +1543,13 @@ def confirm_dose(request, dose_id):
     if not changed:
         messages.info(request, 'This dose has already been confirmed.')
     elif action == 'taken':
-        messages.success(request, f'Marked {dose.medicine.medicine_name} as TAKEN.')
+        if getattr(dose, 'stock_warning', None):
+            messages.warning(
+                request,
+                f'Marked {dose.medicine.medicine_name} as TAKEN. {dose.stock_warning}',
+            )
+        else:
+            messages.success(request, f'Marked {dose.medicine.medicine_name} as TAKEN.')
     else:
         messages.warning(request, f'Marked {dose.medicine.medicine_name} as SKIPPED.')
 
@@ -1245,7 +1566,7 @@ def undo_dose(request, dose_id):
     elif changed:
         messages.success(
             request,
-            'Taken status undone. The dose is pending again; stock was not changed.',
+            'Taken status undone. The dose is pending again and any stock deducted for it was restored.',
         )
     else:
         messages.info(request, 'This dose is not currently marked Taken.')

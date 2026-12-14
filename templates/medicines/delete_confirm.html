@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Delete {{ med.medicine_name }} permanently - {{ t.app_name }}{% endblock %}
+{% block content %}
+<section class="card-clean p-4 mx-auto" style="max-width: 760px">
+    <h1 class="h2">Delete {{ med.medicine_name }} permanently?</h1>
+    <p>This cannot be undone. The following records will be removed:</p>
+    <ul>
+        <li>{{ dose_count }} dose records</li>
+        <li>{{ reminder_count }} SMS reminders</li>
+        <li>The medicine and its schedules</li>
+    </ul>
+    <p>Stock batches and their transaction history will be kept and unlinked from this medicine.</p>
+    <form method="post">
+        {% csrf_token %}
+        <label class="form-check mb-3"><input class="form-check-input" type="checkbox" name="confirm_delete" value="yes" required> I understand and want to delete this medicine permanently.</label>
+        <button type="submit" class="btn btn-danger">Delete permanently</button>
+        <a href="{% url 'medicines_detail' med.id %}" class="btn btn-outline-secondary">Cancel</a>
+    </form>
+</section>
+{% endblock %}

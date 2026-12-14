@@ -32,9 +32,11 @@ urlpatterns = [
     path('medicines/check/', views.check_medicine, name='check_medicine'),
     path('medicines/schedule/', views.medicines_schedule, name='medicines_schedule'),
     path('medicines/add/', views.medicines_add, name='medicines_add'),
+    path('medicines/<int:med_id>/', views.medicines_detail, name='medicines_detail'),
     path('medicines/<int:med_id>/edit/', views.medicines_edit, name='medicines_edit'),
     path('medicines/<int:med_id>/toggle/', views.medicines_toggle, name='medicines_toggle'),
     path('medicines/<int:med_id>/delete/', views.medicines_delete, name='medicines_delete'),
+    path('medicines/<int:med_id>/delete-permanently/', views.medicine_delete_permanently, name='medicine_delete_permanently'),
     path('medicines/<int:med_id>/restore/', views.medicines_restore, name='medicines_restore'),
 
     path('inventory/', inventory_views.inventory_index, name='inventory_index'),

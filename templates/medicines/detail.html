@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}{{ med.medicine_name }} - {{ t.app_name }}{% endblock %}
+{% block content %}
+<header class="d-flex flex-column flex-md-row justify-content-between gap-3 mb-4">
+    <div><h1>{{ med.medicine_name }}</h1><p class="text-secondary mb-0">{{ med.dosage }} · {{ med.frequency }} · {{ med.get_food_instruction_display }}</p></div>
+    <div class="d-flex flex-wrap gap-2"><a href="{% url 'medicines_index' %}" class="btn btn-outline-secondary">Back to medicines</a><a href="{% url 'medicine_delete_permanently' med.id %}" class="btn btn-outline-danger">Delete permanently</a></div>
+</header>
+
+<section class="card-clean p-4 mb-4">
+    <h2 class="h4">Current stock</h2>
+    {% if stock_by_unit %}
+        <ul>{% for stock in stock_by_unit %}<li>{{ stock.total|floatformat:-3 }} {{ stock.unit }}</li>{% endfor %}</ul>
+    {% else %}<p>No usable stock recorded. <a href="#add-stock">Add stock</a>.</p>{% endif %}
+    {% if days_left is None %}<p class="mb-0"><strong>Days left:</strong> Estimate unavailable. Set units per dose for every scheduled dose and keep stock in one unit.</p>
+    {% else %}<p class="mb-0"><strong>Days left:</strong> {{ days_left|floatformat:1 }}</p>{% endif %}
+    {% if batches %}<h3 class="h6 mt-3">Stock batches</h3><ul class="mb-0">{% for batch in batches %}<li>{{ batch.current_quantity|floatformat:-3 }} {{ batch.get_unit_display }}{% if batch.expiry_date %}, expires {{ batch.expiry_date }}{% else %}, expiry not recorded{% endif %}{% if batch.is_archived %}, archived{% endif %}</li>{% endfor %}</ul>{% endif %}
+</section>
+
+<section class="card-clean p-4 mb-4">
+    <h2 class="h4">Units per dose</h2>
+    <p class="text-secondary">Used to estimate days left and deduct stock when a dose is marked Taken.</p>
+    {% if units_error %}<div class="alert alert-danger" role="alert">{{ units_error }}</div>{% endif %}
+    <form method="post" class="row g-3 align-items-end">
+        {% csrf_token %}<input type="hidden" name="action" value="save_units_per_dose">
+        <div class="col-sm-6"><label class="form-label" for="unitsPerDose">Units per dose</label><input id="unitsPerDose" type="number" min="0.001" step="0.001" name="units_per_dose" value="{{ units_value|default_if_none:'' }}" class="form-control"></div>
+        <div class="col-sm-auto"><button class="btn btn-primary-teal" type="submit">Save units per dose</button></div>
+    </form>
+</section>
+
+<section id="add-stock" class="card-clean p-4 mb-4">
+    <h2 class="h4">Add stock</h2>
+    <form method="post" class="row g-3">
+        {% csrf_token %}<input type="hidden" name="action" value="add_stock">{{ add_form.creation_key }}
+        <div class="col-sm-4"><label class="form-label" for="{{ add_form.quantity.id_for_label }}">Quantity</label>{{ add_form.quantity }}{{ add_form.quantity.errors }}</div>
+        <div class="col-sm-4"><label class="form-label" for="{{ add_form.unit.id_for_label }}">Unit</label>{{ add_form.unit }}{{ add_form.unit.errors }}</div>
+        <div class="col-sm-4"><label class="form-label" for="{{ add_form.expiry_date.id_for_label }}">Expiry date (optional)</label>{{ add_form.expiry_date }}{{ add_form.expiry_date.errors }}</div>
+        <div class="col-12"><label class="form-label" for="{{ add_form.reason.id_for_label }}">Reason (optional)</label>{{ add_form.reason }}{{ add_form.reason.errors }}</div>
+        <div class="col-12"><button class="btn btn-primary-teal" type="submit">Add stock</button></div>
+    </form>
+</section>
+
+{% if batches %}<section class="card-clean p-4 mb-4">
+    <h2 class="h4">Correct stock</h2><p class="text-secondary">Set an exact quantity and explain the correction. The change is recorded in stock history.</p>
+    <form method="post" class="row g-3">
+        {% csrf_token %}<input type="hidden" name="action" value="correct_stock">{{ correct_form.idempotency_key }}
+        {{ correct_form.non_field_errors }}
+        <div class="col-md-4"><label class="form-label" for="{{ correct_form.batch_id.id_for_label }}">Batch</label>{{ correct_form.batch_id }}{{ correct_form.batch_id.errors }}</div>
+        <div class="col-md-3"><label class="form-label" for="{{ correct_form.quantity.id_for_label }}">Exact quantity</label>{{ correct_form.quantity }}{{ correct_form.quantity.errors }}</div>
+        <div class="col-md-5"><label class="form-label" for="{{ correct_form.reason.id_for_label }}">Reason</label>{{ correct_form.reason }}{{ correct_form.reason.errors }}</div>
+        <div class="col-12"><button class="btn btn-outline-primary" type="submit">Correct stock</button></div>
+    </form>
+</section>{% endif %}
+
+<section class="card-clean p-4">
+    <h2 class="h4">Stock transaction history</h2>
+    {% if history %}<div class="table-responsive"><table class="table"><thead><tr><th>Date</th><th>Change</th><th>Before</th><th>After</th><th>Reason</th></tr></thead><tbody>
+    {% for entry in history %}<tr><td>{{ entry.created_at|date:"Y-m-d H:i" }}</td><td>{{ entry.get_transaction_type_display }} · {{ entry.quantity|floatformat:-3 }} {{ entry.batch.get_unit_display }}</td><td>{{ entry.quantity_before|floatformat:-3 }}</td><td>{{ entry.quantity_after|floatformat:-3 }}</td><td>{{ entry.reason }}</td></tr>{% endfor %}
+    </tbody></table></div>{% else %}<p class="mb-0">No stock transactions recorded.</p>{% endif %}
+</section>
+{% endblock %}

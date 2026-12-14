@@ -3,6 +3,7 @@ from datetime import timedelta
 from django.db import transaction
 
 from core.models import DoseRecord, UserSettings
+from core.inventory_services import deduct_stock_for_dose, restore_stock_for_dose
 from core.scheduler import notify_caregivers
 from core.time_utils import india_now_naive
 
@@ -31,6 +32,9 @@ def confirm_dose_action(user_id, dose_id, action):
         dose.status = action
         dose.response_time = india_now_naive()
         dose.save(update_fields=['status', 'response_time'])
+
+        if action == 'taken':
+            dose.stock_warning = deduct_stock_for_dose(dose)
 
         user_settings = UserSettings.objects.filter(user_id=user_id).first()
         if action == 'taken':
@@ -64,11 +68,16 @@ def undo_taken_dose(user_id, dose_id):
     with transaction.atomic():
         dose = (
             DoseRecord.objects.select_for_update()
+            .select_related('medicine')
             .filter(id=dose_id, user_id=user_id, status='taken')
             .first()
         )
         if dose is None:
             return None, False
+
+        if dose.response_time:
+            cycle_reason = f'dose:{dose.id}:taken:{dose.response_time.isoformat()}'
+            restore_stock_for_dose(dose, cycle_reason)
 
         dose.status = 'pending'
         dose.response_time = None

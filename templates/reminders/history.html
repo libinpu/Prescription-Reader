@@ -22,6 +22,7 @@
                         <tr>
                             <td>
                                 <strong>{{ log.medicine_name }}</strong>
+                                {% if log.event_type == 'low_stock' %}<span class="badge text-bg-warning">Low stock alert</span>{% elif log.event_type == 'expiry' %}<span class="badge text-bg-warning">Expiry alert</span>{% endif %}
                                 {% if log.is_test %}<span class="badge text-bg-info">{{ t.test }}</span>{% endif %}
                                 {% if log.dosage %}<br><span class="small text-muted">{{ log.dosage }}</span>{% endif %}
                             </td>

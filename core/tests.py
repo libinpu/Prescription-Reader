@@ -2437,6 +2437,7 @@ class PrescriptionReviewSafetyTests(TestCase):
             'afternoon_time': [''],
             'night_time': [''],
             'additional_instructions': [''],
+            'send_sms_reminders': ['off'],
         }
         values.update(overrides)
         return values
@@ -2454,6 +2455,11 @@ class PrescriptionReviewSafetyTests(TestCase):
         self.assertContains(response, 'Add medicine row')
         self.assertContains(response, 'Remove row')
         self.assertContains(response, 'manualMedicineRowTemplate')
+        self.assertContains(response, 'Reminder times')
+        self.assertContains(response, 'Use suggested times')
+        self.assertContains(response, 'Send SMS reminders for this medicine')
+        self.assertContains(response, 'name="morning_time" value=""', html=False)
+        self.assertNotContains(response, 'data-sms-reminder-toggle checked')
         self.assertIn('col-12 col-xl-5', response.content.decode())
         self.assertIn('col-12 col-xl-7', response.content.decode())
         self.assertFalse(Medicine.objects.filter(prescription=self.prescription).exists())
@@ -2590,6 +2596,125 @@ class PrescriptionReviewSafetyTests(TestCase):
         self.assertEqual(second_response.status_code, 302)
         self.assertEqual(revisit_response.status_code, 302)
         self.assertEqual(Medicine.objects.filter(prescription=self.prescription).count(), 1)
+
+    def test_confirmed_prescription_creates_user_accepted_sms_times_with_duration(self):
+        NotificationPreferences.objects.create(
+            user=self.user,
+            phone_number='+919876543020',
+            phone_verified_at=india_now_naive(),
+            sms_enabled=True,
+            sms_consent_at=india_now_naive(),
+        )
+        start_date = date(2026, 12, 14)
+        with patch('core.views.india_today', return_value=start_date):
+            response = self.client.post(
+                reverse('prescription_verify', args=[self.prescription.id]),
+                self._valid_post(
+                    duration=['10 days'],
+                    morning_time=['08:00'],
+                    night_time=['21:00'],
+                    send_sms_reminders=['on'],
+                ),
+            )
+
+        self.assertEqual(response.status_code, 302)
+        medicine = Medicine.objects.get(prescription=self.prescription)
+        reminders = list(MedicineReminder.objects.filter(user=self.user, medicine=medicine).order_by('reminder_time'))
+        self.assertEqual([reminder.reminder_time.strftime('%H:%M') for reminder in reminders], ['08:00', '21:00'])
+        self.assertEqual([reminder.end_date for reminder in reminders], [date(2026, 12, 24)] * 2)
+        self.assertTrue(all(reminder.instructions == medicine.food_instruction for reminder in reminders))
+
+        self.client.post(
+            reverse('prescription_verify', args=[self.prescription.id]),
+            self._valid_post(
+                morning_time=['08:00'], night_time=['21:00'], send_sms_reminders=['on'],
+            ),
+        )
+        self.assertEqual(MedicineReminder.objects.filter(user=self.user, medicine=medicine).count(), 2)
+
+        sms_page = self.client.get(reverse('automatic_reminders'))
+        self.assertEqual(sms_page.status_code, 200)
+        self.assertContains(sms_page, 'Metformin')
+        self.assertContains(sms_page, '08:00')
+        self.assertContains(sms_page, '21:00')
+
+    def test_unverified_or_no_consent_saves_medicine_but_creates_no_sms_reminder(self):
+        NotificationPreferences.objects.create(
+            user=self.user,
+            phone_number='+919876543020',
+            sms_enabled=False,
+        )
+        response = self.client.post(
+            reverse('prescription_verify', args=[self.prescription.id]),
+            self._valid_post(
+                morning_time=['08:00'], send_sms_reminders=['on'],
+            ),
+            follow=True,
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(Medicine.objects.filter(prescription=self.prescription).exists())
+        self.assertFalse(MedicineReminder.objects.filter(user=self.user).exists())
+        self.assertContains(response, 'SMS reminders were not created')
+        self.assertContains(response, 'Phone &amp; consent')
+        self.assertContains(response, reverse('notification_preferences'))
+
+    def test_verified_number_without_sms_consent_creates_no_sms_reminder(self):
+        NotificationPreferences.objects.create(
+            user=self.user,
+            phone_number='+919876543020',
+            phone_verified_at=india_now_naive(),
+            sms_enabled=False,
+        )
+        response = self.client.post(
+            reverse('prescription_verify', args=[self.prescription.id]),
+            self._valid_post(morning_time=['08:00'], send_sms_reminders=['on']),
+            follow=True,
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(Medicine.objects.filter(prescription=self.prescription).exists())
+        self.assertFalse(MedicineReminder.objects.filter(user=self.user).exists())
+        self.assertContains(response, 'SMS reminders were not created')
+        self.assertContains(response, reverse('notification_preferences'))
+
+    def test_invalid_sms_time_saves_no_rows_and_preserves_entered_values(self):
+        response = self.client.post(
+            reverse('prescription_verify', args=[self.prescription.id]),
+            self._valid_post(
+                morning_time=['not-a-time'], send_sms_reminders=['on'],
+            ),
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Enter a valid time.')
+        self.assertContains(response, 'not-a-time')
+        self.assertContains(response, 'value="on"')
+        self.assertFalse(Medicine.objects.filter(prescription=self.prescription).exists())
+        self.assertFalse(MedicineReminder.objects.filter(user=self.user).exists())
+
+    def test_sms_opt_in_requires_at_least_one_explicit_time(self):
+        response = self.client.post(
+            reverse('prescription_verify', args=[self.prescription.id]),
+            self._valid_post(send_sms_reminders=['on']),
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Choose at least one reminder time')
+        self.assertFalse(Medicine.objects.filter(prescription=self.prescription).exists())
+
+    def test_frequency_suggestions_never_prepopulate_time_fields(self):
+        response = self.client.get(reverse('prescription_verify', args=[self.prescription.id]))
+        row = response.context['rows'][0]
+
+        self.assertEqual(row['time_suggestion']['morning_time'], '08:00')
+        self.assertEqual(row['time_suggestion']['night_time'], '21:00')
+        self.assertEqual(row['morning_time'], '')
+        self.assertEqual(row['afternoon_time'], '')
+        self.assertEqual(row['night_time'], '')
+
+        from core.views import _prescription_time_suggestion
+        self.assertIsNone(_prescription_time_suggestion('once every other day'))
 
     def test_clear_duration_values_map_to_end_dates_and_blank_stays_allowed(self):
         start_date = date(2026, 1, 31)

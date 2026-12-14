@@ -130,6 +130,12 @@
                                 </select>
                                 {% if row.errors.food_instruction %}<div class="invalid-feedback d-block">{{ row.errors.food_instruction }}</div>{% endif %}
                             </div>
+                            <div class="col-12"><h4 class="h6 fw-bold mb-0">Reminder times</h4><p class="form-text mb-0">Times start blank. Frequency may suggest times, but you must choose a suggestion or enter each time yourself.</p></div>
+                            <div class="col-12" data-time-suggestion>
+                                {% if row.time_suggestion %}
+                                <div class="alert alert-info py-2 mb-0"><span>Suggested only: {{ row.time_suggestion.summary }}. Review and accept or edit these times.</span> <button type="button" class="btn btn-sm btn-outline-primary" data-morning="{{ row.time_suggestion.morning_time }}" data-afternoon="{{ row.time_suggestion.afternoon_time }}" data-night="{{ row.time_suggestion.night_time }}" onclick="applyTimeSuggestion(this)">Use suggested times</button></div>
+                                {% else %}<p class="small text-muted mb-0">Frequency is not understood for a time suggestion. Enter the reminder times yourself.</p>{% endif %}
+                            </div>
                             <div class="col-md-6">
                                 <label class="form-label fw-semibold">Morning time (optional)</label>
                                 <input type="time" name="morning_time" value="{{ row.morning_time }}"
@@ -149,6 +155,11 @@
                                 {% if row.errors.night_time %}<div class="invalid-feedback d-block">{{ row.errors.night_time }}</div>{% endif %}
                             </div>
                             <div class="col-12">
+                                <input type="hidden" name="send_sms_reminders" value="{{ row.send_sms_reminders|default:'off' }}" data-sms-reminder-value>
+                                <label class="form-check fw-semibold"><input type="checkbox" class="form-check-input" data-sms-reminder-toggle {% if row.send_sms_reminders == 'on' %}checked{% endif %} onchange="setSmsReminderChoice(this)"> Send SMS reminders for this medicine</label>
+                                {% if row.errors.send_sms_reminders %}<div class="text-danger small">{{ row.errors.send_sms_reminders }}</div>{% endif %}
+                            </div>
+                            <div class="col-12">
                                 <label class="form-label fw-semibold">Notes (optional)</label>
                                 <input type="text" name="additional_instructions" value="{{ row.additional_instructions }}" class="form-control">
                             </div>
@@ -160,6 +171,8 @@
                 </div>
 
                 <datalist id="frequencySuggestions">
+                    <option value="1-0-1"></option><option value="1-1-1"></option><option value="0-0-1"></option>
+                    <option value="twice daily"></option><option value="once daily"></option><option value="at night"></option>
                     <option value="As directed"></option>
                 </datalist>
                 <div class="d-flex flex-wrap gap-2 mt-3">
@@ -207,6 +220,8 @@
                                 <option value="any_time">Any time</option>
                             </select>
                         </div>
+                        <div class="col-12"><h4 class="h6 fw-bold mb-0">Reminder times</h4><p class="form-text mb-0">Times start blank. Frequency may suggest times, but you must choose a suggestion or enter each time yourself.</p></div>
+                        <div class="col-12" data-time-suggestion><p class="small text-muted mb-0">Frequency is not understood for a time suggestion. Enter the reminder times yourself.</p></div>
                         <div class="col-md-6">
                             <label class="form-label fw-semibold">Morning time (optional)</label>
                             <input type="time" name="morning_time" class="form-control">
@@ -218,6 +233,10 @@
                         <div class="col-md-6">
                             <label class="form-label fw-semibold">Night time (optional)</label>
                             <input type="time" name="night_time" class="form-control">
+                        </div>
+                        <div class="col-12">
+                            <input type="hidden" name="send_sms_reminders" value="off" data-sms-reminder-value>
+                            <label class="form-check fw-semibold"><input type="checkbox" class="form-check-input" data-sms-reminder-toggle onchange="setSmsReminderChoice(this)"> Send SMS reminders for this medicine</label>
                         </div>
                         <div class="col-12">
                             <label class="form-label fw-semibold">Notes (optional)</label>
@@ -248,13 +267,67 @@ function useMedicineNameSuggestion(button) {
     const nameInput = row.querySelector('input[name="medicine_name"]');
     if (nameInput) nameInput.value = button.dataset.medicineName;
 }
+function setSmsReminderChoice(checkbox) {
+    checkbox.closest('.medicine-review-row').querySelector('[data-sms-reminder-value]').value = checkbox.checked ? 'on' : 'off';
+}
+function getTimeSuggestion(frequency) {
+    const normalized = (frequency || '').toLocaleLowerCase().trim().replace(/\s+/g, ' ');
+    const compact = normalized.replace(/\s/g, '');
+    const ratio = compact.match(/^(\d+)-(\d+)-(\d+)$/);
+    let counts;
+    if (ratio) counts = ratio.slice(1).map(value => Number(value) > 0);
+    else if (['twice daily', 'twice a day', 'bid', 'bd'].includes(normalized)) counts = [true, false, true];
+    else if (['once daily', 'once a day', 'daily', 'od'].includes(normalized)) counts = [true, false, false];
+    else if (['at night', 'nightly', 'every night'].includes(normalized)) counts = [false, false, true];
+    else if (['three times daily', 'thrice daily', 'tid', 'tds'].includes(normalized)) counts = [true, true, true];
+    else return null;
+    if (!counts.some(Boolean)) return null;
+    return {
+        morning: counts[0] ? '08:00' : '',
+        afternoon: counts[1] ? '14:00' : '',
+        night: counts[2] ? '21:00' : '',
+    };
+}
+function refreshTimeSuggestion(row) {
+    const panel = row.querySelector('[data-time-suggestion]');
+    const suggestion = getTimeSuggestion(row.querySelector('[name="frequency"]').value);
+    if (!suggestion) {
+        panel.textContent = 'Frequency is not understood for a time suggestion. Enter the reminder times yourself.';
+        return;
+    }
+    const summary = [['Morning', suggestion.morning], ['Afternoon', suggestion.afternoon], ['Night', suggestion.night]]
+        .filter(([, time]) => time).map(([label, time]) => `${label} ${time}`).join(', ');
+    panel.replaceChildren();
+    const text = document.createElement('span');
+    text.textContent = `Suggested only: ${summary}. Review and accept or edit these times. `;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'btn btn-sm btn-outline-primary';
+    button.textContent = 'Use suggested times';
+    button.dataset.morning = suggestion.morning;
+    button.dataset.afternoon = suggestion.afternoon;
+    button.dataset.night = suggestion.night;
+    button.addEventListener('click', () => applyTimeSuggestion(button));
+    panel.append(text, button);
+}
+function applyTimeSuggestion(button) {
+    const row = button.closest('.medicine-review-row');
+    row.querySelector('[name="morning_time"]').value = button.dataset.morning || '';
+    row.querySelector('[name="afternoon_time"]').value = button.dataset.afternoon || '';
+    row.querySelector('[name="night_time"]').value = button.dataset.night || '';
+}
 function addManualMedicineRow() {
     const template = document.getElementById('manualMedicineRowTemplate');
     const container = document.getElementById('medicineRows');
     const emptyMessage = document.getElementById('noMedicineRows');
     if (emptyMessage) emptyMessage.remove();
-    container.appendChild(template.content.firstElementChild.cloneNode(true));
+    const row = template.content.firstElementChild.cloneNode(true);
+    container.appendChild(row);
+    row.querySelector('[name="frequency"]').addEventListener('input', () => refreshTimeSuggestion(row));
 }
+document.querySelectorAll('.medicine-review-row').forEach(row => {
+    row.querySelector('[name="frequency"]').addEventListener('input', () => refreshTimeSuggestion(row));
+});
 document.getElementById('prescriptionReviewForm').addEventListener('submit', function () {
     const button = document.getElementById('confirmMedicinesButton');
     button.disabled = true;

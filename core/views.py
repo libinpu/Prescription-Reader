@@ -18,6 +18,7 @@ from django.db.models import Q
 from django.http import FileResponse, Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
+from django.utils.html import format_html
 from django.views.decorators.http import require_POST
 from PIL import Image, UnidentifiedImageError
 
@@ -33,6 +34,7 @@ from core.models import (
     DoseRecord,
     Medicine,
     MedicineSchedule,
+    MedicineReminder,
     Notification,
     NotificationPreferences,
     Prescription,
@@ -459,6 +461,42 @@ def _duration_end_date(value, start_date):
     return date(year, month, day), None
 
 
+def _prescription_time_suggestion(frequency):
+    normalized = re.sub(r'\s+', ' ', (frequency or '').strip().casefold())
+    compact = re.sub(r'\s+', '', normalized)
+    parts = re.fullmatch(r'(\d+)-(\d+)-(\d+)', compact)
+    if parts:
+        morning, afternoon, night = (int(value) > 0 for value in parts.groups())
+    elif normalized in {'twice daily', 'twice a day', 'bid', 'bd'}:
+        morning, afternoon, night = True, False, True
+    elif normalized in {'once daily', 'once a day', 'daily', 'od'}:
+        morning, afternoon, night = True, False, False
+    elif normalized in {'at night', 'nightly', 'every night'}:
+        morning, afternoon, night = False, False, True
+    elif normalized in {'three times daily', 'thrice daily', 'tid', 'tds'}:
+        morning, afternoon, night = True, True, True
+    else:
+        return None
+    if not (morning or afternoon or night):
+        return None
+
+    suggestion = {
+        'morning_time': '08:00' if morning else '',
+        'afternoon_time': '14:00' if afternoon else '',
+        'night_time': '21:00' if night else '',
+    }
+    suggestion['summary'] = ', '.join(
+        f'{label} {suggestion[field]}'
+        for label, field in (
+            ('Morning', 'morning_time'),
+            ('Afternoon', 'afternoon_time'),
+            ('Night', 'night_time'),
+        )
+        if suggestion[field]
+    )
+    return suggestion
+
+
 @login_required
 def prescription_verify(request, rx_id):
     from core.medicine_matcher import match_medicine_candidates
@@ -515,6 +553,7 @@ def prescription_verify(request, rx_id):
             'low_confidence': low_confidence,
             'suggestions': suggestions,
             'errors': errors or {},
+            'time_suggestion': _prescription_time_suggestion(values.get('frequency', '')),
         }
 
     if request.method == 'POST':
@@ -538,6 +577,7 @@ def prescription_verify(request, rx_id):
                 'afternoon_time',
                 'night_time',
                 'additional_instructions',
+                'send_sms_reminders',
                 'row_kind',
                 'candidate_index',
             )
@@ -583,16 +623,23 @@ def prescription_verify(request, rx_id):
                 if values['food_instruction'] not in dict(Medicine.FOOD_CHOICES):
                     field_errors['food_instruction'] = 'Choose a valid food instruction.'
 
+                values['send_sms_reminders'] = 'on' if values['send_sms_reminders'] == 'on' else 'off'
+
                 parsed_times = {}
                 for field in ('morning_time', 'afternoon_time', 'night_time'):
                     value = values[field]
                     if value:
                         try:
-                            datetime.strptime(value, '%H:%M')
+                            parsed_time = datetime.strptime(value, '%H:%M')
+                            if parsed_time.strftime('%H:%M') != value:
+                                raise ValueError
                         except ValueError:
                             field_errors[field] = 'Enter a valid time.'
                         else:
                             parsed_times[field] = value
+
+                if values['send_sms_reminders'] == 'on' and not parsed_times:
+                    field_errors['send_sms_reminders'] = 'Choose at least one reminder time before enabling SMS reminders.'
 
                 end_date, duration_error = _duration_end_date(values['duration'], start_date)
                 if duration_error:
@@ -617,6 +664,23 @@ def prescription_verify(request, rx_id):
                         'ocr_meta': ocr_meta,
                     },
                 )
+
+            wants_sms_reminders = any(
+                row['send_sms_reminders'] == 'on' for row in validated_rows
+            )
+            preferences = None
+            if wants_sms_reminders:
+                preferences = NotificationPreferences.objects.select_for_update().filter(
+                    user=request.user
+                ).first()
+            can_create_sms_reminders = bool(
+                preferences
+                and preferences.phone_number
+                and preferences.phone_verified_at
+                and preferences.sms_enabled
+                and preferences.sms_consent_at
+                and not preferences.sms_revoked_at
+            )
 
             for row in validated_rows:
                 medicine = Medicine.objects.create(
@@ -646,6 +710,19 @@ def prescription_verify(request, rx_id):
                             scheduled_time=scheduled_time,
                             reminder_enabled=True,
                         )
+                if row['send_sms_reminders'] == 'on' and can_create_sms_reminders:
+                    for scheduled_time in dict.fromkeys(row['parsed_times'].values()):
+                        MedicineReminder.objects.create(
+                            user=request.user,
+                            medicine=medicine,
+                            medicine_name=medicine.medicine_name,
+                            dosage=medicine.dosage,
+                            reminder_time=datetime.strptime(scheduled_time, '%H:%M').time(),
+                            start_date=start_date,
+                            end_date=row['end_date'],
+                            instructions=medicine.food_instruction,
+                            notification_type='sms',
+                        )
 
             rx.processing_status = 'verified'
             rx.save(update_fields=['processing_status'])
@@ -659,6 +736,15 @@ def prescription_verify(request, rx_id):
             )
 
         messages.success(request, f'{len(validated_rows)} verified medicine(s) added to your schedule.')
+        if wants_sms_reminders and not can_create_sms_reminders:
+            messages.info(
+                request,
+                format_html(
+                    'SMS reminders were not created. Verify your number and enable SMS consent in '
+                    '<a href="{}">Phone &amp; consent</a>.',
+                    reverse('notification_preferences'),
+                ),
+            )
         return redirect('medicines_index')
 
     rx = get_object_or_404(Prescription, id=rx_id, user=request.user)
@@ -678,6 +764,7 @@ def prescription_verify(request, rx_id):
             'afternoon_time': '',
             'night_time': '',
             'additional_instructions': '',
+            'send_sms_reminders': 'off',
         }, index, 'ocr'))
 
     return render(request, 'prescriptions/verify.html', {
